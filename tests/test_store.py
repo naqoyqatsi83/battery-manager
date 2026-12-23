@@ -1,0 +1,96 @@
+import os
+import struct
+import sys
+import unittest
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+import cm2016
+from store import Store
+
+
+def packet(slots, counter=0):
+    """slots: {name: (program, mode, minutes, V, A, charged, discharged)}"""
+    p = b"CM2016 " + bytes([1, 3, 0, 0, 2, 3, 2, 2]) + struct.pack(">H", counter)
+    for n in cm2016.SLOTS:
+        if n in slots:
+            pr, mo, mi, v, a, c, d = slots[n]
+            p += bytes([1, cm2016.PROGRAMS.index(pr), cm2016.MODES.index(mo), 2]) + struct.pack("<HHhii", mi, round(v * 1000), round(a * 1000), round(c * 100), round(d * 100))
+        else:
+            p += bytes([0, 0, 0, 32]) + bytes(14)
+    return p + b"\x12\x34"
+
+
+class Charger:
+    def __init__(self):
+        self.s, self.t = Store(":memory:"), 1000.0
+
+    def say(self, seconds=1, **slots):
+        for _ in range(seconds):
+            self.s.packet(self.t, cm2016.parse(packet({k.strip("_"): v for k, v in slots.items()})))
+            self.t += 1
+
+
+class Packets(unittest.TestCase):
+    def test_real_packet(self):
+        s = cm2016.parse(packet({"1": ("Charge", "Charging", 1, 1.293, 0.514, 8.58, 0)}))["slots"][0]
+        self.assertEqual((s["in"], s["program"], s["v"], s["a"], s["charged"]), (True, "Charge", 1.293, 0.514, 8.58))
+
+    def test_stream_with_noise_and_a_damaged_packet(self):
+        good, bad = packet({}), bytearray(packet({}))
+        bad[36] = 200
+        stream = b"xx" + good[50:] + good + bytes(bad) + good
+        cut, out = cm2016.Splitter(), []
+        for i in range(0, len(stream), 7):
+            out += cut.feed(stream[i:i + 7])
+        self.assertEqual(out, [good, good])
+
+
+class Sessions(unittest.TestCase):
+    def test_in_and_out(self):
+        c = Charger()
+        c.say(5)
+        c.say(30, _1=("Charge", "Charging", 0, 1.27, 0.5, 0, 0))
+        c.say(30, _1=("Charge", "Charging", 20, 1.4, 0.5, 170, 0))
+        c.say(5, _1=("Ready", "Ready", 21, 1.42, 0, 175, 0))
+        c.say(3)
+        [s] = c.s.sessions()
+        self.assertEqual((s["program"], s["charged"], s["ended"], s["capacity"]), ("Charge", 175, 1069.0, None))
+        c.say(3, _1=("Charge", "Charging", 0, 1.2, 0.5, 0, 0))
+        self.assertEqual(len(c.s.sessions()), 2)
+
+    def test_capacity_is_the_last_full_discharge(self):
+        c = Charger()
+        for d in (1500, 1650):
+            c.say(20, _2=("Alive", "Charging", 100, 1.4, 0.5, 1900, 0))
+            c.say(20, _2=("Alive", "Discharging", 200, 1.1, 0.5, 1900, d))
+        self.assertEqual(c.s.sessions()[0]["capacity"], 1500)
+        c.say(20, _2=("Alive", "Charging", 300, 1.4, 0.5, 10, 0))
+        self.assertEqual(c.s.sessions()[0]["capacity"], 1650)
+
+    def test_plain_discharge_and_pulling_it_out_measure_nothing(self):
+        c = Charger()
+        c.say(20, _1=("Discharge", "Discharging", 10, 1.1, 0.5, 0, 400), _2=("Cycle", "Discharging", 10, 1.1, 0.5, 900, 400),
+              _3=("Check", "Discharging", 10, 1.1, 0.5, 0, 400))
+        c.say(5, _1=("Ready", "Ready", 11, 1.0, 0, 0, 420), _3=("Check", "Charging", 11, 1.1, 0.5, 1, 420))
+        self.assertEqual([s["capacity"] for s in c.s.sessions()], [None] * 3)
+
+    def test_same_battery_after_a_pause_and_another_one(self):
+        c = Charger()
+        c.say(5, _1=("Charge", "Charging", 30, 1.4, 0.5, 200, 0))
+        c.t += 300
+        c.say(5, _1=("Charge", "Charging", 35, 1.4, 0.5, 240, 0))
+        self.assertEqual(len(c.s.sessions()), 1)
+        c.t += 300
+        c.say(5, _1=("Charge", "Charging", 2, 1.3, 0.5, 10, 0))
+        self.assertEqual(len(c.s.sessions()), 2)
+
+    def test_battery_number(self):
+        c = Charger()
+        c.say(5, _1=("Charge", "Charging", 0, 1.3, 0.5, 0, 0))
+        c.s.assign(c.s.sessions()[0]["id"], 7)
+        self.assertEqual((c.s.batteries()[0]["no"], c.s.batteries()[0]["sessions"]), (7, 1))
+        self.assertEqual(c.s.open["1"]["battery"], 7)
+
+
+if __name__ == "__main__":
+    unittest.main()

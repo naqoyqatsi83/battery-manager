@@ -1,0 +1,142 @@
+#!/usr/bin/env python3
+"""Battery manager for the Voltcraft CM 2016: listens to the charger, keeps every battery's history, shows it on a web page.
+Python's standard library only.
+
+  battery_manager.py [--port 8016] [--host 127.0.0.1] [--device /dev/cm2016] [--db data/batteries.db]
+  battery_manager.py --import data/raw-....bin       feed a recording of record_raw.py into the database, then stop
+"""
+import argparse
+import csv
+import io
+import json
+import os
+import re
+import struct
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+import cm2016
+from store import Store
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+
+
+class App:
+    def __init__(self, store):
+        self.store, self.state, self.at, self.plugged = store, None, 0, False
+
+    def listen(self, device, stop):
+        for p in cm2016.listen(device, stop):
+            self.plugged = p is not None
+            if p:
+                self.at = time.time()
+                self.state = cm2016.parse(p)
+                self.store.packet(self.at, self.state)
+
+    def live(self):
+        fresh = self.state is not None and time.time() - self.at < 6
+        out = {"connected": fresh, "plugged": self.plugged, "at": self.at, "slots": []}
+        if self.state:
+            out.update({k: self.state[k] for k in ("firmware", "chemistry", "hot")})
+            for s in self.state["slots"]:
+                cur = self.store.open.get(s["slot"]) if s["in"] else None
+                out["slots"].append({**s, "session": cur and cur["id"], "battery": cur and cur["battery"],
+                                     "chosen": cur and cur["program"], "capacity": cur and cur["capacity"]})
+        return out
+
+
+def handler(app):
+    class H(BaseHTTPRequestHandler):
+        def send(self, body, kind="application/json", code=200, name=None):
+            if not isinstance(body, bytes):
+                body = json.dumps(body).encode()
+            self.send_response(code)
+            self.send_header("Content-Type", kind)
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            if name:
+                self.send_header("Content-Disposition", 'attachment; filename="%s"' % name)
+            self.end_headers()
+            self.wfile.write(body)
+
+        def do_GET(self):
+            path, _, query = self.path.partition("?")
+            if path == "/":
+                with open(os.path.join(HERE, "web", "index.html"), "rb") as f:
+                    return self.send(f.read(), "text/html; charset=utf-8")
+            if path == "/api/live":
+                return self.send(app.live())
+            if path == "/api/batteries":
+                return self.send(app.store.batteries())
+            if path == "/api/sessions":
+                m = re.fullmatch(r"battery=(\d+)", query)
+                return self.send(app.store.sessions(int(m[1]) if m else None))
+            if m := re.fullmatch(r"/api/session/(\d+)(\.csv)?", path):
+                s = app.store.session(int(m[1]), None if m[2] else 1500)
+                if s and m[2]:
+                    out = io.StringIO()
+                    w = csv.writer(out)
+                    w.writerow(["time", "voltage_V", "current_A", "charged_mAh", "discharged_mAh", "mode"])
+                    w.writerows([time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(x["t"])), x["v"], x["a"], x["charged"], x["discharged"], x["mode"]]
+                                for x in s["samples"])
+                    return self.send(out.getvalue().encode(), "text/csv", name="session-%s.csv" % m[1])
+                if s:
+                    return self.send(s)
+            self.send({"error": "not found"}, code=404)
+
+        def do_POST(self):
+            # only JSON: a foreign web page can't send that here without asking first
+            if self.headers.get_content_type() != "application/json":
+                return self.send({"error": "JSON only"}, code=415)
+            try:
+                d = json.loads(self.rfile.read(min(int(self.headers.get("Content-Length") or 0), 10000)))
+                number = lambda x, top: None if x in (None, "") else int(x) if 0 < int(x) <= top else 1 / 0
+                if self.path == "/api/assign":
+                    app.store.assign(int(d["session"]), number(d["battery"], 9999))
+                elif self.path == "/api/battery":
+                    if d["type"] not in ("AA", "AAA", "C", "D", "9V"):
+                        raise ValueError("type")
+                    app.store.run("INSERT INTO battery(no, type, rated, name, retired) VALUES(?,?,?,?,?) ON CONFLICT(no) DO UPDATE SET "
+                                  "type=excluded.type, rated=excluded.rated, name=excluded.name, retired=excluded.retired",
+                                  number(d["no"], 9999) or 1 / 0, d["type"], number(d.get("rated"), 20000), str(d.get("name") or "")[:60], int(bool(d.get("retired"))))
+                else:
+                    return self.send({"error": "not found"}, code=404)
+            except (KeyError, TypeError, ValueError, ZeroDivisionError):
+                return self.send({"error": "that doesn't look right"}, code=400)
+            self.send({"ok": True})
+
+        def log_message(self, *a):
+            pass
+    return H
+
+
+def main():
+    a = argparse.ArgumentParser()
+    a.add_argument("--port", type=int, default=8016)
+    a.add_argument("--host", default="127.0.0.1")
+    a.add_argument("--device", default="/dev/cm2016")
+    a.add_argument("--db", default=os.path.join(HERE, "data", "batteries.db"))
+    a.add_argument("--import", dest="raw")
+    a = a.parse_args()
+    os.makedirs(os.path.dirname(os.path.abspath(a.db)), exist_ok=True)
+    app = App(Store(a.db))
+    if a.raw:
+        with open(a.raw, "rb") as f:
+            n = 0
+            while len(r := f.read(8 + cm2016.SIZE)) == 8 + cm2016.SIZE:
+                if state := cm2016.parse(r[8:]):
+                    app.store.packet(struct.unpack("<Q", r[:8])[0] / 1000, state)
+                    n += 1
+        return print(n, "packets")
+    stop = threading.Event()
+    threading.Thread(target=app.listen, args=(a.device, stop), daemon=True).start()
+    print("http://%s:%d" % (a.host, a.port), flush=True)
+    try:
+        ThreadingHTTPServer((a.host, a.port), handler(app)).serve_forever()
+    except KeyboardInterrupt:
+        stop.set()
+
+
+if __name__ == "__main__":
+    main()

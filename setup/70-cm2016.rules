@@ -1,0 +1,4 @@
+# Voltcraft CM 2016 (Silicon Labs CP210x): access for the logged-in user, and a fixed name, /dev/cm2016.
+# Copy to /etc/udev/rules.d/, then: sudo udevadm control --reload && sudo udevadm trigger --subsystem-match=tty
+# Other devices use the same chip. If you have one, add ATTRS{serial}=="..." (see: udevadm info -a /dev/ttyUSB0).
+SUBSYSTEM=="tty", ATTRS{idVendor}=="10c4", ATTRS{idProduct}=="ea60", SYMLINK+="cm2016", TAG+="uaccess"

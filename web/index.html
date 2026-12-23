@@ -1,0 +1,183 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Battery manager</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect x='6' y='1' width='4' height='2' fill='%23008a17'/%3E%3Crect x='4' y='3' width='8' height='12' rx='1.5' fill='%23008a17'/%3E%3C/svg%3E">
+<style>
+  :root { color-scheme: light; --page: #f4f4f2; --card: #fff; --ink: #191919; --ink2: #666; --line: #e4e4e1; --blue: #257de0; --orange: #f47230;
+    --good: #008a17; --warn: #a86f00; --bad: #c62f30; }
+  @media (prefers-color-scheme: dark) { :root { color-scheme: dark; --page: #101010; --card: #191919; --ink: #efefef; --ink2: #9c9c9c; --line: #2e2e2e;
+    --blue: #338ced; --orange: #e76624; --good: #0aac23; --warn: #d28e05; --bad: #eb6263; } }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--page); color: var(--ink); font: 15px/1.45 system-ui, sans-serif; }
+  main { max-width: 1180px; margin: 0 auto; padding: 16px; }
+  header { display: flex; align-items: baseline; gap: 14px; flex-wrap: wrap; margin-bottom: 14px; }
+  h1 { font-size: 22px; margin: 0; } h2 { font-size: 17px; margin: 28px 0 10px; }
+  .dim { color: var(--ink2); } .num { font-variant-numeric: tabular-nums; }
+  .good { color: var(--good); } .warn { color: var(--warn); } .bad { color: var(--bad); }
+  .slots { display: grid; grid-template-columns: repeat(auto-fill, minmax(178px, 1fr)); gap: 12px; }
+  .slot, .panel { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 12px; }
+  .slot { min-height: 168px; text-align: left; font: inherit; color: inherit; }
+  .slot.in { cursor: pointer; } .slot.sel { outline: 2px solid var(--blue); }
+  .slot .top { display: flex; justify-content: space-between; align-items: center; gap: 6px; }
+  .slot .big { font-size: 27px; font-weight: 600; margin: 8px 0 2px; }
+  .slot input { width: 74px; }
+  input, select, button.b { font: inherit; color: inherit; background: var(--page); border: 1px solid var(--line); border-radius: 7px; padding: 4px 8px; }
+  button.b { cursor: pointer; }
+  .panel { margin-top: 12px; } .charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 14px; margin-top: 10px; }
+  figure { margin: 0; position: relative; } figcaption { font-weight: 600; font-size: 14px; }
+  svg { width: 100%; height: 190px; display: block; touch-action: pan-y; } svg text { fill: var(--ink2); font-size: 11px; }
+  .key { display: inline-block; width: 14px; height: 0; border-top: 2px solid; vertical-align: middle; margin: 0 4px 0 10px; }
+  .tip { position: absolute; top: 24px; pointer-events: none; background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 5px 9px;
+    font-size: 13px; white-space: nowrap; box-shadow: 0 2px 10px #0003; display: none; }
+  .scroll { overflow-x: auto; } table { border-collapse: collapse; width: 100%; } th, td { text-align: left; padding: 7px 10px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+  th { color: var(--ink2); font-weight: 500; font-size: 13px; } td.r, th.r { text-align: right; } tr.go { cursor: pointer; } tr.go:hover td { background: var(--page); }
+  .bar { display: inline-block; width: 90px; height: 8px; border-radius: 4px; background: var(--line); vertical-align: middle; margin-right: 8px; overflow: hidden; }
+  .bar i { display: block; height: 100%; border-radius: 4px; background: currentColor; }
+  form { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 10px; }
+</style>
+</head>
+<body>
+<main>
+  <header><h1>Battery manager</h1><span id="status" class="dim">connecting ...</span></header>
+  <div class="slots" id="slots"></div>
+  <section class="panel" id="detail" hidden></section>
+
+  <h2>Batteries</h2>
+  <div class="panel" style="margin-top:0">
+    <div class="scroll"><table id="batteries"></table></div>
+    <form id="edit">
+      <label>No. <input name="no" type="number" min="1" max="9999" required style="width:80px"></label>
+      <select name="type" aria-label="Type"><option>AA<option>AAA<option>C<option>D<option>9V</select>
+      <label>Rated <input name="rated" type="number" min="1" max="20000" style="width:90px" placeholder="2000"> mAh</label>
+      <input name="name" maxlength="60" placeholder="Name, e.g. Eneloop 2019" aria-label="Name">
+      <label><input name="retired" type="checkbox"> retired</label>
+      <button class="b">Save</button><span id="saved" class="dim"></span>
+    </form>
+    <p class="dim">Capacity is measured by the charger's programs CYCLE and ALIVE. CHECK and DISCHARGE only tell what was left in the battery.</p>
+  </div>
+
+  <h2>History <button class="b" id="all" hidden>show all</button></h2>
+  <div class="panel scroll" style="margin-top:0"><table id="history"></table></div>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids.filter((k) => k != null)); return e; };
+const get = (u) => fetch(u).then((r) => r.json());
+const post = async (u, d) => { const r = await fetch(u, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(d) }); return r.ok; };
+const hm = (m) => `${Math.floor(m / 60)}:${String(Math.floor(m % 60)).padStart(2, "0")}`;
+const when = (t) => new Date(t * 1000).toLocaleString([], { day: "numeric", month: "numeric", year: "2-digit", hour: "2-digit", minute: "2-digit" });
+const mah = (x) => (x == null ? "-" : x < 100 ? x.toFixed(1) : Math.round(x).toString());
+const LOOK = { Charging: ["\u2191", ""], Discharging: ["\u2193", ""], Ready: ["\u2713", "good"], Error: ["!", "bad"], Waiting: ["\u2026", "dim"], Idle: ["", "dim"] };
+let open = null, battery = null, shown = 0;
+
+function slotCard(s, live) {
+  if (!s.in) return el("div", { className: "slot dim" }, el("div", { className: "top" }, el("b", { textContent: `Slot ${s.slot}` })), el("p", { textContent: "empty" }));
+  const [sign, cls] = LOOK[s.mode];
+  const no = el("input", { type: "number", min: 1, max: 9999, value: s.battery ?? "", placeholder: "no.", ariaLabel: `Number of the battery in slot ${s.slot}` });
+  no.onclick = (e) => e.stopPropagation();
+  no.onkeydown = (e) => { e.stopPropagation(); if (e.key === "Enter") no.blur(); };
+  no.onchange = async () => { await post("api/assign", { session: s.session, battery: no.value }); tables(); };
+  const down = s.mode === "Discharging";
+  const card = el("div", { className: "slot in" + (open === s.session ? " sel" : ""), tabIndex: 0, title: "Show the curves" },
+    el("div", { className: "top" }, el("b", { textContent: `Slot ${s.slot}` }), no),
+    el("div", { className: "big num", textContent: `${mah(down ? s.discharged : s.charged)} mAh` }),
+    el("div", { className: cls }, `${sign} ${s.mode}${s.chosen && s.chosen !== "Charge" ? ` (${s.chosen})` : ""}`),
+    el("div", { className: "num dim" }, `${s.v.toFixed(3)} V, ${s.a.toFixed(3)} A`),
+    el("div", { className: "num dim" }, `${hm(s.minutes)} h`),
+    s.capacity ? el("div", { className: "num" }, `Capacity ${mah(s.capacity)} mAh`) : null);
+  card.onclick = () => show(s.session);
+  card.onkeydown = (e) => { if (e.key === "Enter") show(s.session); };
+  return card;
+}
+
+let lastSlots = "";
+async function tick() {
+  try {
+    const d = await get("api/live");
+    $("status").textContent = d.hot ? "The charger is too hot and is waiting" : d.connected ? `connected, ${d.chemistry}` : d.plugged && d.at ? `the charger sleeps or is off, last heard ${when(d.at)}` : "the charger is not connected";
+    $("status").className = d.hot ? "bad" : d.connected ? "good" : "warn";
+    const now = JSON.stringify([d.slots, open]);
+    // a number being typed must survive the refresh
+    if (now !== lastSlots && !$("slots").contains(document.activeElement?.closest("input"))) { lastSlots = now; $("slots").replaceChildren(...d.slots.map((s) => slotCard(s, d))); }
+    if (open && Date.now() - shown > 10000 && d.slots.some((s) => s.session === open)) show(open);
+  } catch { $("status").textContent = "the program is not running"; $("status").className = "bad"; }
+}
+
+function chart(title, unit, samples, lines, digits) {
+  const W = 420, H = 190, L = 46, R = 10, T = 10, B = 24, t0 = samples[0].t, span = Math.max(60, samples.at(-1).t - t0);
+  const all = samples.flatMap((p) => lines.map((l) => p[l.key]));
+  let lo = Math.min(...all), hi = Math.max(...all);
+  if (unit !== "V") lo = 0; const room = Math.max(hi - lo, unit === "V" ? 0.05 : unit === "A" ? 0.1 : 5) * 0.08; hi += room; if (unit === "V") lo -= room;
+  if (hi - lo < 1e-6) hi = lo + 1;
+  const x = (t) => L + ((t - t0) / span) * (W - L - R), y = (v) => H - B - ((v - lo) / (hi - lo)) * (H - T - B);
+  const NS = "http://www.w3.org/2000/svg", s = (n, a, txt) => { const e = document.createElementNS(NS, n); for (const k in a) e.setAttribute(k, a[k]); if (txt != null) e.textContent = txt; return e; };
+  const svg = s("svg", { viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": title });
+  const nice = (range) => { const p = 10 ** Math.floor(Math.log10(range / 4)); return [1, 2, 5, 10].map((k) => k * p).find((k) => range / k <= 5); };
+  const st = nice(hi - lo);
+  for (let v = Math.ceil(lo / st) * st; v <= hi; v += st) svg.append(s("line", { x1: L, x2: W - R, y1: y(v), y2: y(v), stroke: "var(--line)" }), s("text", { x: L - 6, y: y(v) + 4, "text-anchor": "end" }, v.toFixed(Math.max(0, -Math.floor(Math.log10(st) + 1e-9)))));
+  const mins = [1, 2, 5, 10, 15, 30, 60, 120, 240, 480, 960, 1920].find((m) => span / 60 / m <= 5) || 2880;
+  for (let m = 0; m <= span / 60; m += mins) svg.append(s("text", { x: x(t0 + m * 60), y: H - 7, "text-anchor": m ? "middle" : "start" }, hm(m)));
+  for (const l of lines) svg.append(s("polyline", { points: samples.map((p) => `${x(p.t).toFixed(1)},${y(p[l.key]).toFixed(1)}`).join(" "), fill: "none", stroke: l.color, "stroke-width": 2, "stroke-linejoin": "round", "vector-effect": "non-scaling-stroke" }));
+  const hair = s("line", { y1: T, y2: H - B, stroke: "var(--ink2)", visibility: "hidden" }); svg.append(hair);
+  const tip = el("div", { className: "tip num" });
+  svg.onpointermove = (e) => {
+    const r = svg.getBoundingClientRect(), k = Math.min(r.width / W, r.height / H), left = (r.width - W * k) / 2, t = t0 + (((e.clientX - r.left - left) / k - L) / (W - L - R)) * span;
+    const p = samples.reduce((a, b) => (Math.abs(b.t - t) < Math.abs(a.t - t) ? b : a));
+    hair.setAttribute("x1", x(p.t)); hair.setAttribute("x2", x(p.t)); hair.setAttribute("visibility", "visible");
+    tip.replaceChildren(...lines.map((l) => { const key = el("span", { className: "key" }); key.style.color = l.color; key.style.marginLeft = 0; return el("div", {}, key, el("b", { textContent: `${p[l.key].toFixed(digits)} ${unit}` }), lines.length > 1 ? ` ${l.name}` : ""); }), el("div", { className: "dim", textContent: `${hm((p.t - t0) / 60)} h, ${p.mode}` }));
+    tip.style.display = "block"; const px = left + x(p.t) * k; tip.style.left = `${px > r.width / 2 ? px - tip.offsetWidth - 10 : px + 10}px`;
+  };
+  svg.onpointerleave = () => { tip.style.display = "none"; hair.setAttribute("visibility", "hidden"); };
+  const cap = el("figcaption", {}, `${title}, ${unit}`);
+  if (lines.length > 1) for (const l of lines) { const key = el("span", { className: "key" }); key.style.color = l.color; cap.append(key, el("span", { className: "dim", textContent: l.name, style: "font-weight:400" })); }
+  return el("figure", {}, cap, svg, tip);
+}
+
+async function show(id) {
+  const first = open !== id; open = id; shown = Date.now();
+  const s = await get(`api/session/${id}`); if (open !== id) return;
+  const box = $("detail"); box.hidden = false;
+  if (!first && box.matches(":hover")) return;                      // don't redraw under the pointer
+  const close = el("button", { className: "b", textContent: "Close" }); close.onclick = () => { open = null; box.hidden = true; tick(); };
+  const csv = el("a", { href: `api/session/${id}.csv`, textContent: "all values as CSV", style: "color:var(--blue)" });
+  box.replaceChildren(
+    el("div", { style: "display:flex;gap:14px;align-items:baseline;flex-wrap:wrap" }, el("b", { textContent: `${s.battery ? `Battery ${s.battery}` : "Battery without a number"}, slot ${s.slot}` }),
+      el("span", { className: "dim", textContent: `${s.program || ""} since ${when(s.started)}` }), csv, el("span", { style: "flex:1" }), close),
+    s.samples.length > 1 ? el("div", { className: "charts" },
+      chart("Voltage", "V", s.samples, [{ key: "v", color: "var(--blue)", name: "voltage" }], 3),
+      chart("Current", "A", s.samples, [{ key: "a", color: "var(--blue)", name: "current" }], 3),
+      chart("Capacity", "mAh", s.samples, [{ key: "charged", color: "var(--blue)", name: "charged" }, { key: "discharged", color: "var(--orange)", name: "discharged" }], 1)) : el("p", { className: "dim", textContent: "The curves start in a few seconds." }));
+  if (first) { box.scrollIntoView({ behavior: "smooth", block: "nearest" }); tick(); }
+}
+
+function health(b) {
+  if (!b.capacity) return el("span", { className: "dim", textContent: "not measured yet" });
+  if (!b.rated) return el("span", { textContent: `${mah(b.capacity)} mAh` });
+  const p = Math.round((b.capacity / b.rated) * 100), [cls, word] = p >= 80 ? ["good", "good"] : p >= 60 ? ["warn", "weak"] : ["bad", "worn out"];
+  const i = el("i"); i.style.width = `${Math.min(100, p)}%`;
+  return el("span", { className: "num" }, el("span", { className: `bar ${cls}` }, i), `${mah(b.capacity)} mAh, ${p}%, `, el("span", { className: cls, textContent: word }));
+}
+const cell = (x, r) => el("td", { className: r ? "r num" : "" }, x);
+const head = (...h) => el("tr", {}, ...h.map((x) => el("th", { textContent: x.replace(">", ""), className: x[0] === ">" ? "r" : "" })));
+
+async function tables() {
+  const [b, h] = await Promise.all([get("api/batteries"), get(`api/sessions${battery ? `?battery=${battery}` : ""}`)]);
+  $("batteries").replaceChildren(head(">No.", "Type", "Name", ">Rated", "Health", ">Times in", "Last"), ...(b.length ? b.map((x) => {
+    const tr = el("tr", { className: "go" + (x.retired ? " dim" : "") }, cell(String(x.no), 1), cell(x.type), cell(x.name + (x.retired ? " (retired)" : "")), cell(x.rated ? `${x.rated} mAh` : "-", 1), cell(health(x)), cell(String(x.sessions), 1), cell(x.last ? when(x.last) : "-"));
+    tr.onclick = () => { battery = x.no; const f = $("edit"); f.no.value = x.no; f.type.value = x.type; f.rated.value = x.rated ?? ""; f.name.value = x.name; f.retired.checked = !!x.retired; $("saved").textContent = ""; tables(); };
+    return tr; }) : [el("tr", {}, Object.assign(el("td", { className: "dim", colSpan: 7 }), { textContent: "None yet. Give the battery in a slot a number, or add one below." }))]));
+  $("all").hidden = !battery;
+  $("history").replaceChildren(head("Started", ">Battery", "Slot", "Program", ">Charged", ">Discharged", ">Capacity", ">Time", "End"), ...h.map((s) => {
+    const tr = el("tr", { className: "go" }, cell(when(s.started)), cell(s.battery ? String(s.battery) : "-", 1), cell(s.slot), cell(s.program || "-"), cell(`${mah(s.charged)} mAh`, 1), cell(`${mah(s.discharged)} mAh`, 1), cell(s.capacity ? `${mah(s.capacity)} mAh` : "-", 1), cell(hm(s.minutes || 0), 1),
+      cell(el("span", { className: s.error ? "bad" : s.mode === "Ready" ? "good" : "", textContent: s.error ? "! error" : !s.ended ? "still in" : s.mode === "Ready" ? "\u2713 finished" : "taken out early" })));
+    tr.onclick = () => show(s.id); return tr; }));
+}
+$("all").onclick = () => { battery = null; tables(); };
+$("edit").onsubmit = async (e) => { e.preventDefault(); const f = e.target; const ok = await post("api/battery", { no: f.no.value, type: f.type.value, rated: f.rated.value, name: f.name.value, retired: f.retired.checked }); $("saved").textContent = ok ? "saved" : "that didn't work"; tables(); };
+tick(); tables(); setInterval(tick, 2000); setInterval(tables, 20000);
+</script>
+</body>
+</html>

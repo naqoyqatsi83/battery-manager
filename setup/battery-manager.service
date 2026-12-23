@@ -1,0 +1,10 @@
+# systemd user service. Set the path, copy to ~/.config/systemd/user/, then: systemctl --user enable --now battery-manager
+[Unit]
+Description=Battery manager for the Voltcraft CM 2016
+
+[Service]
+ExecStart=/usr/bin/python3 %h/battery-manager/battery_manager.py
+Restart=on-failure
+
+[Install]
+WantedBy=default.target
