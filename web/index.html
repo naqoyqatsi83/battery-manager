@@ -98,10 +98,13 @@ function slotCard(s) {
   const [sign, cls] = LOOK[s.mode], down = s.mode === "Discharging", b = list.find((x) => x.no === s.battery);
   const who = el("button", { className: "b who" + (s.battery ? "" : " ask"), textContent: s.battery ? `${s.battery}  ${b ? label(b) : ""}` : "Which battery?" });
   who.onclick = (e) => { e.stopPropagation(); choose(s); };
+  const still = s.guess ? el("button", { className: "b who ask", textContent: `Still ${s.guess}? Yes` }) : null;
+  if (still) { who.textContent = "Another one ..."; who.classList.remove("ask"); still.onkeydown = (e) => e.stopPropagation();
+    still.onclick = async (e) => { e.stopPropagation(); await post("api/assign", { session: s.session, battery: s.guess }); await tables(); tick(); }; }
   who.onkeydown = (e) => e.stopPropagation();
   const danger = s.warning?.[0];
   const card = el("div", { className: "slot in" + (danger ? " danger" : open === s.session ? " sel" : ""), tabIndex: 0, title: "Show the curves" }, top,
-    s.warning ? el("div", { className: "warnbox" + (danger ? " danger" : ""), textContent: s.warning[1] }) : null, who,
+    s.warning ? el("div", { className: "warnbox" + (danger ? " danger" : ""), textContent: s.warning[1] }) : null, still, who,
     el("div", { className: "big num", textContent: `${mah(down ? s.discharged : s.charged)} mAh` }),
     el("div", { className: cls }, `${sign} ${s.mode}${s.chosen && s.chosen !== "Charge" ? ` (${s.chosen})` : ""}`),
     el("div", { className: "num dim" }, `${s.v.toFixed(3)} V, ${s.a.toFixed(3)} A`),
@@ -191,8 +194,8 @@ let lastSlots = "", scanShown;
 async function tick() {
   try {
     const d = await get("api/live");
-    state = d; $("status").textContent = d.hot ? "The charger is too hot and is waiting" : d.connected ? `connected, ${d.chemistry}` : d.plugged && d.at ? `the charger sleeps or is off, last heard ${when(d.at)}` : "the charger is not connected";
-    $("status").className = d.hot ? "bad" : d.connected ? "good" : "warn";
+    state = d; $("status").textContent = d.hot ? "The charger is too hot and is waiting" : d.connected ? `connected, ${d.chemistry}` : d.plugged && d.at ? (d.busy === undefined ? `the charger sleeps or is off, last heard ${when(d.at)}` : d.busy ? `the charger went silent in the middle of its work, last heard ${when(d.at)}. Is it still switched on?` : `everything is finished, the charger sleeps since ${when(d.at)}`) : "the charger is not connected";
+    $("status").className = d.hot || (!d.connected && d.busy) ? "bad" : d.connected ? "good" : d.plugged ? "dim" : "warn";
     if (d.scan?.id !== scanShown) {
       scanShown = d.scan?.id; $("scan").hidden = !d.scan;
       if (d.scan) { const ok = el("button", { className: "b", textContent: "OK" }); ok.onclick = async () => { await post("api/scan/seen", { id: d.scan.id }); tick(); };

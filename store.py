@@ -23,6 +23,8 @@ EVERY = 5            # seconds between samples at most ...
 AT_LEAST = 60        # ... and at least one this often, also when nothing changes
 RETRY = 600          # a scan that doesn't fit yet is tried again for this long: the charger may only just have woken up
 LATE = 90            # the charger can notice a battery this much later than the phone
+BACK = 60            # a finished battery that is put back within this time, to choose another program ...
+SIMILAR = 0.05       # ... has about the voltage it had before
 RESUME = 600         # the program was off for less than this: probably the same battery
 
 
@@ -40,6 +42,7 @@ class Store:
         self.db.commit()
         self.open = {}           # slot -> session row as a dict
         self.last = {}           # slot -> last stored sample
+        self.guess = {}          # slot -> number of the battery that is probably back
         self.refused = {}        # slot -> session that ended with the charger's ERR
         for r in self.rows("SELECT * FROM session WHERE ended IS NULL"):
             self.open[r["slot"]] = r
@@ -75,12 +78,14 @@ class Store:
             self.db.execute("UPDATE session SET ended=? WHERE id=?", (cur["seen"], cur["id"]))
             del self.open[slot]
             self.last.pop(slot, None)
+            self.guess.pop(slot, None)
             cur = None
         if not s["in"]:
             return
         if not cur:
             id = self.db.execute("INSERT INTO session(slot, started, seen, chemistry) VALUES(?,?,?,?)",
                                  (slot, t, t, "NiMH" if slot in "AB" else chemistry)).lastrowid
+            self._still(t, s)
             cur = self.open[slot] = dict(self.db.execute("SELECT * FROM session WHERE id=?", (id,)).fetchone())
         if s["program"] in CHOSEN:
             cur["program"] = s["program"]
@@ -101,6 +106,15 @@ class Store:
         if old is None or (new != old[1] and t - old[0] >= EVERY) or new[4] != old[1][4] or t - old[0] >= AT_LEAST:
             self.db.execute("INSERT INTO sample VALUES(?,?,?,?,?,?,?)", (cur["id"], t, *new))
             self.last[slot] = (t, new)
+
+    def _still(self, t, s):
+        """The charger only offers its programs for a battery that is put in. So a full one is often taken out and put back to
+        start another program. Two full batteries look the same, so this is only a question for the person, never an answer."""
+        r = self.rows("SELECT * FROM session WHERE slot=? AND ended IS NOT NULL ORDER BY ended DESC LIMIT 1", s["slot"])
+        if r and r[0]["battery"] and r[0]["mode"] == "Ready" and t - r[0]["ended"] <= BACK:
+            v = self.rows("SELECT v FROM sample WHERE session=? ORDER BY t DESC LIMIT 1", r[0]["id"])
+            if v and abs(v[0]["v"] - s["v"]) <= SIMILAR:
+                self.guess[s["slot"]] = r[0]["battery"]
 
     @staticmethod
     def _other(t, s, cur):

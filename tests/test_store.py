@@ -197,6 +197,33 @@ class Batteries(unittest.TestCase):
         self.s.scan(11, at, [2])
         self.assertEqual([x["battery"] for x in self.s.sessions()], [None, 2])
 
+    def again(self, wait, volts, before=("Charge", "Ready", 81, 1.5, 0, 692, 0)):
+        """4604 on 2026-12-24: full, out, and back in to start CYCLE."""
+        self.s.add(self.m, 2)
+        self.c.say(3, _3=("Charge", "Charging", 80, 1.517, 0.5, 690, 0))
+        self.s.assign(self.s.open["3"]["id"], 2)
+        self.c.say(3, _3=before)
+        self.c.say(wait)
+        self.c.say(3, _3=("Cycle", "Charging", 0, volts, 1.0, 0, 0))
+        return self.s.guess.get("3"), self.s.open["3"]["battery"]
+
+    def test_full_battery_put_back(self):
+        self.assertEqual(self.again(18, 1.495), (2, None))          # a question, not an answer
+
+    def test_not_the_same_after_a_long_time(self):
+        self.assertEqual(self.again(80, 1.495), (None, None))
+
+    def test_an_empty_one_came_instead(self):
+        self.assertEqual(self.again(18, 1.2), (None, None))
+
+    def test_taken_out_early_is_no_hint(self):
+        self.assertEqual(self.again(18, 1.495, ("Charge", "Charging", 81, 1.5, 0.5, 692, 0)), (None, None))
+
+    def test_the_question_ends_with_the_battery(self):
+        self.again(18, 1.495)
+        self.c.say(3)
+        self.assertEqual(self.s.guess, {})
+
     def test_numbers_are_not_taken_twice(self):
         self.s.add(self.m, 1, first=5)
         self.assertRaises(ValueError, self.s.add, self.m, 3, 4)

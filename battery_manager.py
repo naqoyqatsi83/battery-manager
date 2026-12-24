@@ -38,11 +38,16 @@ class App:
         fresh = self.state is not None and time.time() - self.at < 6
         out = {"connected": fresh, "plugged": self.plugged, "at": self.at, "slots": [], "scan": self.store.last_scan()}
         if self.state:
+            # finished with everything, the charger goes to sleep after a minute. Silence in the middle of a program is something else
+            out["busy"] = any(s["running"] for s in self.state["slots"])
             out.update({k: self.state[k] for k in ("firmware", "chemistry", "hot")})
             for s in self.state["slots"]:
                 cur = self.store.open.get(s["slot"]) if s["in"] else None
                 no = cur and cur["battery"]
-                out["slots"].append({**s, "session": cur and cur["id"], "battery": no, "refused": self.store.refused.get(s["slot"]),
+                guess = self.store.guess.get(s["slot"]) if cur and no is None else None
+                if guess in [x["battery"] for x in self.store.open.values()]:
+                    guess = None                     # it is in another slot by now
+                out["slots"].append({**s, "guess": guess, "session": cur and cur["id"], "battery": no, "refused": self.store.refused.get(s["slot"]),
                                      "warning": self.store.warning(s["slot"], no, self.state["chemistry"]),
                                      "chosen": cur and cur["program"], "capacity": cur and cur["capacity"]})
         return out
