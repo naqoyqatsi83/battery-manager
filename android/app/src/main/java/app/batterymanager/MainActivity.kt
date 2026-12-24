@@ -112,8 +112,8 @@ class MainActivity : ComponentActivity(), Waiting.Events {
             addView(LinearLayout(context).apply {
                 orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
                 other = button(16f) {
-                    scan.turn(); prefs.edit().putBoolean("left", scan.firstLeft).putBoolean("bottom", scan.firstBottom).apply()
-                    seen(scan.live, scan.best)
+                    scan.turn()
+                    seen(scan.live, scan.best, scan.unsure)
                 }.apply { text = "Other way round" }
                 addView(done, LinearLayout.LayoutParams(-2, -2).apply { bottomMargin = space / 2 })
                 addView(other, LinearLayout.LayoutParams(-2, -2).apply { bottomMargin = space })
@@ -174,7 +174,7 @@ class MainActivity : ComponentActivity(), Waiting.Events {
         if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) return requestPermissions(arrayOf(Manifest.permission.CAMERA), CAMERA)
         hint.text = if (forCharger) OVER else "Point the camera at the code on the computer"
         row = emptyList(); marks.show(emptyList()); done.visibility = View.GONE; other.visibility = View.GONE
-        scan = Scan(prefs.getBoolean("left", true), prefs.getBoolean("bottom", true)); val scan = scan; val stickerScan = forCharger
+        scan = Scan(); val scan = scan; val stickerScan = forCharger
         reader.options = BarcodeReader.Options(formats = setOf(if (stickerScan) BarcodeReader.Format.DATA_MATRIX else BarcodeReader.Format.QR_CODE), tryHarder = true, tryRotate = true)
         scanner.visibility = View.VISIBLE
         back.isEnabled = true
@@ -189,11 +189,11 @@ class MainActivity : ComponentActivity(), Waiting.Events {
                     val w = (if (lying) r.height() else r.width()).toFloat()
                     val found = image.use { runCatching { reader.read(it) }.getOrDefault(emptyList()) }.mapNotNull { code ->
                         val p = code.position; val c = listOf(p.topLeft, p.topRight, p.bottomRight, p.bottomLeft)
-                        Scan.number(code.text ?: "")?.let { n -> Sticker(n, c.sumOf { it.x } / 4f / w, c.sumOf { it.y } / 4f / w) }
+                        Scan.number(code.text ?: "")?.let { n -> Sticker(n, c.sumOf { it.x } / 4f / w, c.sumOf { it.y } / 4f / w, (p.topRight.x - p.topLeft.x).toFloat(), (p.topRight.y - p.topLeft.y).toFloat()) }
                     }
                     scan.add(found, SystemClock.elapsedRealtime())
-                    val live = scan.live; val best = scan.best
-                    runOnUiThread { seen(live, best) }
+                    val live = scan.live; val best = scan.best; val unsure = scan.unsure
+                    runOnUiThread { seen(live, best, unsure) }
                     return@setImageAnalysisAnalyzer
                 }
                 val codes = image.use { runCatching { reader.read(it) }.getOrDefault(emptyList()) }.mapNotNull { it.text }
@@ -214,7 +214,7 @@ class MainActivity : ComponentActivity(), Waiting.Events {
         scanned(); show()
     }
 
-    private fun seen(live: List<Sticker>, best: List<Int>) {
+    private fun seen(live: List<Sticker>, best: List<Int>, unsure: Boolean) {
         if (scanner.visibility != View.VISIBLE) return
         marks.show(live)
         if (best.size > row.size) preview.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
@@ -223,6 +223,7 @@ class MainActivity : ComponentActivity(), Waiting.Events {
         other.visibility = if (row.size > 1) View.VISIBLE else View.GONE
         done.text = if (row.size == 1) "Save this one" else "Save these ${row.size}"
         hint.text = when {
+            row.size > 1 && unsure -> "Slot 1 first: ${row.joinToString()}\nThe stickers point in different directions. Is this order right?"
             row.isNotEmpty() -> "Slot 1 first: ${row.joinToString()}\nNot saved yet"
             live.isNotEmpty() -> "Hold still ..."
             else -> OVER

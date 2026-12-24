@@ -1,10 +1,12 @@
 package app.batterymanager
 
+import kotlin.math.cos
+import kotlin.math.sin
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class ScanTest {
-    private fun picture(vararg s: Pair<Int, Float>, y: Float = .5f) = s.map { Sticker(it.first, it.second, y) }
+    private fun picture(vararg s: Pair<Int, Float>, y: Float = .5f) = s.map { Sticker(it.first, it.second, y, 0f, 1f) }
 
     @Test fun severalPicturesOfAMovingPhone() {
         val s = Scan()
@@ -31,17 +33,31 @@ class ScanTest {
         assertEquals(emptyList<Int>(), s.best)
     }
 
-    @Test fun phoneAlongTheCharger() {
-        // as in the first real picture: slot 1 at the bottom, slot 2 empty
-        val picture = listOf(Sticker(4602, .55f, .69f), Sticker(4604, .53f, 1.01f), Sticker(4603, .51f, 1.63f))
-        val s = Scan()
-        repeat(Scan.STEADY) { s.add(picture, it * 50L) }
-        assertEquals(listOf(4603, 4604, 4602), s.best)
-        s.turn()
+    // the first real picture: plus on the right, slot 1 at the bottom, slot 2 empty
+    private val real = listOf(Sticker(4602, .55f, .69f), Sticker(4604, .53f, 1.01f), Sticker(4603, .51f, 1.63f))
+
+    private fun best(picture: List<Sticker>) = Scan().also { s -> repeat(Scan.STEADY) { s.add(picture, it * 50L) } }
+
+    @Test fun anyWayToHoldThePhone() {
+        for (deg in 0 until 360 step 15) {
+            val c = cos(Math.toRadians(deg.toDouble())).toFloat(); val s = sin(Math.toRadians(deg.toDouble())).toFloat()
+            val picture = real.map { Sticker(it.number, it.x * c - it.y * s, it.x * s + it.y * c, c, s) }
+            assertEquals("$deg degrees", listOf(4603, 4604, 4602), best(picture).best)
+        }
+    }
+
+    @Test fun oneStickerTheWrongWayRoundIsOutvoted() {
+        val s = best(real.map { if (it.number == 4604) it.copy(plusX = -1f) else it })
+        assertEquals(listOf(4603, 4604, 4602) to false, s.best to s.unsure)
+    }
+
+    @Test fun stickersThatDisagreeAreReported() = assertEquals(true, best(real.take(2).mapIndexed { i, s -> s.copy(plusX = if (i == 0) 1f else -1f) }).unsure)
+
+    @Test fun otherWayRound() {
+        val s = best(real); s.turn()
         assertEquals(listOf(4602, 4604, 4603), s.best)
-        repeat(9) { s.add(picture, 500L + it * 50) }
-        assertEquals(listOf(4602, 4604, 4603) to false, s.best to s.firstBottom)
-        assertEquals(true, s.firstLeft)
+        repeat(9) { s.add(real, 500L + it * 50) }
+        assertEquals(listOf(4602, 4604, 4603), s.best)
     }
 
     @Test fun onlyBatteryNumbers() = assertEquals(listOf(4602, null, null, null), listOf("4602", "0012", "12345", "http://x").map(Scan::number))

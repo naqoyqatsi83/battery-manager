@@ -1,27 +1,31 @@
 package app.batterymanager
 
-/** A sticker as the camera sees it: the battery's number and the middle of its code, both in widths of the picture. */
-data class Sticker(val number: Int, val x: Float, val y: Float)
+import kotlin.math.hypot
+
+/**
+ * A sticker as the camera sees it: the battery's number, the middle of its code in widths of the picture, and which way the
+ * code points (its upper edge, from left to right). Stickers are put on with the number towards the plus pole.
+ */
+data class Sticker(val number: Int, val x: Float, val y: Float, val plusX: Float = 1f, val plusY: Float = 0f)
 
 /**
  * Collects the stickers over several pictures: one is blurred or in a reflection, the next one isn't. The phone moves in
  * the meantime, so a sticker that is missing in a picture moves along with the ones that are in it.
  */
-class Scan(firstLeft: Boolean = true, firstBottom: Boolean = true, private val keepMs: Long = 1500) {
+class Scan(private val keepMs: Long = 1500) {
     private class Seen(val s: Sticker, val at: Long)
     private val seen = HashMap<Int, Seen>()
     private var last = emptyList<Int>()
     private var same = 0
 
-    /** What to show right now. */
+    private var turned = false
+
+    /** What to show right now, slot 1 first. */
     var live = emptyList<Sticker>(); private set
     /** The most complete row so far that stayed the same for a few pictures. It outlives moving the phone away. */
     var best = emptyList<Int>(); private set
-    /** The batteries are one above the other in the picture: the phone is held along the charger, so that all slots fit in. */
-    var upright = false; private set
-    /** Where slot 1 is, for each of the two ways to hold the phone. The picture can't tell, only the person. */
-    var firstLeft = firstLeft; private set
-    var firstBottom = firstBottom; private set
+    /** The stickers disagree about where plus is: the order may be the wrong way round. */
+    var unsure = false; private set
 
     @Synchronized fun add(found: List<Sticker>, now: Long) {
         if (found.isNotEmpty()) {
@@ -35,7 +39,6 @@ class Scan(firstLeft: Boolean = true, firstBottom: Boolean = true, private val k
         }
         seen.values.removeAll { now - it.at > keepMs }
         val all = seen.values.map { it.s }
-        if (all.size > 1) upright = all.maxOf { it.y } - all.minOf { it.y } > all.maxOf { it.x } - all.minOf { it.x }
         live = inOrder(all)
         if (found.isEmpty()) return
         val row = live.map { it.number }
@@ -44,12 +47,23 @@ class Scan(firstLeft: Boolean = true, firstBottom: Boolean = true, private val k
         if (same >= STEADY && row.size >= best.size) best = row
     }
 
-    private fun inOrder(s: List<Sticker>) = if (upright) s.sortedBy { if (firstBottom) -it.y else it.y } else s.sortedBy { if (firstLeft) it.x else -it.x }
+    /**
+     * In the charger every plus pole points to the same side, and seen from there slot 1 is always at the same end: with plus
+     * on the right, slot 1 is at the bottom. So the direction of the codes gives the order, however the phone is held. A
+     * single sticker the wrong way round is outvoted.
+     */
+    private fun inOrder(all: List<Sticker>): List<Sticker> {
+        fun length(s: Sticker) = hypot(s.plusX, s.plusY).coerceAtLeast(1e-6f)
+        val px = all.map { it.plusX / length(it) }.sum(); val py = all.map { it.plusY / length(it) }.sum()
+        unsure = all.size > 1 && hypot(px, py) < all.size * .3f
+        val sign = if (turned) -1 else 1
+        return all.sortedBy { sign * (it.x * py - it.y * px) }
+    }
 
-    /** "Other way round": slot 1 is at the other end. */
+    /** "Other way round", for this scan only. */
     @Synchronized fun turn() {
-        if (upright) firstBottom = !firstBottom else firstLeft = !firstLeft
-        live = inOrder(live); best = best.reversed()
+        turned = !turned
+        live = live.reversed(); best = best.reversed()
         last = emptyList(); same = 0
     }
 

@@ -28,6 +28,8 @@ opens it to your network. It has no password.
 
 - The charger only talks. Programs are chosen on the charger; nothing can be started or stopped from the computer.
 - It can't tell batteries apart. Write a number on each one, and pick it with *Which battery?* on the slot.
+- **Stickers for the phone app** go on with the number towards the plus pole. The app takes the order of the slots from that,
+  however the phone is held.
 - The warnings only know what you entered. A Li-ion battery without a number is not recognised: always look at the print.
 - **Capacity** comes from the programs CYCLE and ALIVE: they charge first, then measure a full discharge. CHECK and
   DISCHARGE start with the discharge, so they only tell what was left.
