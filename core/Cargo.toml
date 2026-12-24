@@ -1,0 +1,11 @@
+[package]
+name = "battery-core"
+description = "Talks to the Voltcraft CM 2016 charger and keeps the batteries' history"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+if-addrs = "0.13"
+getrandom = { version = "0.3", features = ["std"] }

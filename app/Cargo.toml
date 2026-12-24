@@ -1,0 +1,16 @@
+[package]
+name = "battery-manager"
+description = "Live view and battery history for the Voltcraft CM 2016 charger"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+battery-core = { path = "../core" }
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+directories = "6"
+eframe = { version = "0.38", default-features = false, features = ["default_fonts", "glow", "wayland", "x11"] }
+egui_extras = "0.38"
+egui_plot = "0.39"
+rfd = "0.18"
