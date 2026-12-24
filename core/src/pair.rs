@@ -109,6 +109,45 @@ impl Talk {
     }
 }
 
+/// The batteries in the charger at one moment, as the phone's camera saw them.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Scan {
+    pub id: u64,
+    /// Unix time.
+    pub time: i64,
+    /// Battery numbers from left to right. Empty slots are not in here: only the charger knows them.
+    pub batteries: Vec<u16>,
+}
+
+fn scan(line: &str) -> Option<Scan> {
+    let mut w = line.split(' ');
+    let (id, time) = (w.next()?.parse().ok()?, w.next()?.parse().ok()?);
+    let batteries: Vec<u16> = w.map(str::parse).collect::<Result<_, _>>().ok()?;
+    (!batteries.is_empty()).then_some(Scan { id, time, batteries })
+}
+
+impl Talk {
+    /// The scans that wait on the phone. They stay there until `got`.
+    pub fn scans(&mut self) -> io::Result<Vec<Scan>> {
+        self.send("notes")?;
+        let answer = self.receive()?;
+        let mut lines = answer.lines();
+        if lines.next() != Some("notes") {
+            return Err(bad("unexpected answer"));
+        }
+        lines.map(|l| scan(l).ok_or_else(|| bad("a scan I can't read"))).collect()
+    }
+
+    /// Tells the phone that these are safely stored here.
+    pub fn got(&mut self, scans: &[Scan]) -> io::Result<()> {
+        if scans.is_empty() {
+            return Ok(());
+        }
+        self.send(&scans.iter().fold("got".to_string(), |s, x| format!("{s} {}", x.id)))?;
+        self.receive().map(|_| ())
+    }
+}
+
 pub fn talk(phone: Ipv4Addr, key: &Key, own_name: &str) -> io::Result<Talk> {
     Talk::start(phone, PORT, key, own_name)
 }
@@ -145,6 +184,14 @@ mod tests {
         assert_eq!(t.phone, "Test phone");
         t.send("slot 1: \u{e1}").unwrap();
         assert_eq!(t.receive().unwrap(), "slot 1: \u{e1}");
+    }
+
+    #[test]
+    fn scans_as_text() {
+        assert_eq!(scan("10001 1000 4602 4603"), Some(Scan { id: 10001, time: 1000, batteries: vec![4602, 4603] }));
+        for wrong in ["", "1", "1 2", "1 2 x", "1 2 99999"] {
+            assert_eq!(scan(wrong), None);
+        }
     }
 
     #[test]

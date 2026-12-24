@@ -81,7 +81,14 @@ fn main() -> io::Result<()> {
     println!("{} answered, {:.1} s", all.len(), start.elapsed().as_secs_f32());
     for p in all {
         match pair::talk(p, &key, NAME) {
-            Ok(t) => println!("{p}: {}, paired and encrypted", t.phone),
+            Ok(mut t) => {
+                println!("{p}: {}, paired and encrypted", t.phone);
+                // only a look: they stay on the phone
+                match t.scans() {
+                    Ok(s) => s.iter().for_each(|s| println!("  scan at {}: {:?}", s.time, s.batteries)),
+                    Err(e) => println!("  no scans: {e}"),
+                }
+            }
             Err(e) => println!("{p}: not the paired phone ({e})"),
         }
     }

@@ -2,6 +2,7 @@ package app.batterymanager
 
 import java.io.DataInputStream
 import java.io.DataOutputStream
+import java.io.EOFException
 import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.InetAddress
@@ -25,6 +26,8 @@ class Waiting(private val phone: String, private val key: () -> ByteArray?, priv
         fun tie(socket: DatagramSocket) {}
         fun met(computer: String) {}
         fun stranger() {}
+        /** The answer to a command of the paired computer; null ends the talk. */
+        fun command(text: String): String? = null
     }
 
     @Volatile private var udp: DatagramSocket? = null
@@ -77,6 +80,7 @@ class Waiting(private val phone: String, private val key: () -> ByteArray?, priv
         if (channel.open(receive()) != "ready") return@use
         send(channel.seal("ready"))
         events.met(computer)
+        while (true) send(channel.seal(events.command(try { channel.open(receive()) } catch (_: EOFException) { break }) ?: break))
     }
 
     companion object {

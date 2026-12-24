@@ -2,15 +2,20 @@ package app.batterymanager
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.content.Context
 import android.content.pm.PackageManager
+import android.graphics.Canvas
+import android.graphics.Paint
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
 import android.util.Base64
 import android.util.Log
+import android.util.Size
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
 import android.view.View
@@ -23,6 +28,8 @@ import android.widget.TextView
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.camera.core.CameraSelector
+import androidx.camera.core.resolutionselector.ResolutionSelector
+import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.view.CameraController
 import androidx.camera.view.LifecycleCameraController
 import androidx.camera.view.PreviewView
@@ -33,19 +40,25 @@ import java.util.Date
 import java.util.concurrent.Executors
 import zxingcpp.BarcodeReader
 
-/** So far: pairing with the computer, and proof that they find each other. */
+/** Pairs with the computer, reads the stickers of the batteries in the charger, and waits for the computer to collect that. */
 @SuppressLint("SetTextI18n")
 class MainActivity : ComponentActivity(), Waiting.Events {
     private lateinit var big: TextView
     private lateinit var detail: TextView
     private lateinit var pair: Button
+    private lateinit var charger: Button
+    private lateinit var done: Button
+    private lateinit var marks: Marks
     private lateinit var scanner: FrameLayout
     private lateinit var preview: PreviewView
     private lateinit var hint: TextView
     private val prefs by lazy { getSharedPreferences("computer", MODE_PRIVATE) }
     private val network by lazy { getSystemService(ConnectivityManager::class.java) }
     private val reading = Executors.newSingleThreadExecutor()
-    private val reader = BarcodeReader(BarcodeReader.Options(formats = setOf(BarcodeReader.Format.QR_CODE), tryHarder = true))
+    private val reader = BarcodeReader()
+    private val notes by lazy { Notes({ prefs.getString("notes", "")!! }, { prefs.edit().putString("notes", it).commit() }) }
+    private var row = emptyList<Int>()
+    private var forCharger = false
     private val waiting by lazy { Waiting(Build.MODEL, ::key, this) }
     @Volatile private var wifi: Network? = null
     private var camera: LifecycleCameraController? = null
@@ -62,6 +75,7 @@ class MainActivity : ComponentActivity(), Waiting.Events {
         vpn = try { wifi?.bindSocket(socket); false } catch (e: IOException) { Log.i("Batteries", "not tied to the Wi-Fi: $e"); true }
     }
     override fun met(computer: String) = runOnUiThread { met = "$computer\n${DateFormat.getTimeInstance().format(Date())}"; stranger = false; show() }
+    override fun command(text: String) = notes.command(text).also { if (text != "notes") runOnUiThread(::show) }
     override fun stranger() = runOnUiThread { stranger = true; show() }
 
     private val wifiChanges = object : ConnectivityManager.NetworkCallback() {
@@ -79,7 +93,10 @@ class MainActivity : ComponentActivity(), Waiting.Events {
         fun text(size: Float) = TextView(this).apply { textSize = size; gravity = Gravity.CENTER; setPadding(space, space, space, space) }
         big = text(30f).also(box::addView)
         detail = text(18f).also(box::addView)
-        pair = Button(this).apply { isAllCaps = false; textSize = 18f; setPadding(2 * space, space, 2 * space, space); setOnClickListener { scan() } }
+        fun button(size: Float, action: () -> Unit) = Button(this).apply { isAllCaps = false; textSize = size; setPadding(2 * space, space, 2 * space, space); setOnClickListener { action() } }
+        charger = button(22f) { scan(true) }.apply { text = "Scan the charger" }
+        box.addView(charger, LinearLayout.LayoutParams(-2, -2).apply { topMargin = 2 * space })
+        pair = button(16f) { scan(false) }
         box.addView(pair, LinearLayout.LayoutParams(-2, -2).apply { topMargin = 2 * space })
 
         preview = PreviewView(this)
@@ -88,7 +105,13 @@ class MainActivity : ComponentActivity(), Waiting.Events {
             visibility = View.GONE
             setBackgroundColor(0xFF000000.toInt())
             addView(preview)
-            addView(hint, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
+            marks = Marks(context).also { addView(it, FrameLayout.LayoutParams(-1, -1)) }
+            done = button(22f, ::keep)
+            addView(LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
+                addView(done, LinearLayout.LayoutParams(-2, -2).apply { bottomMargin = space })
+                addView(hint, LinearLayout.LayoutParams(-1, -2))
+            }, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
         }
         setContentView(FrameLayout(this).apply {
             addView(box); addView(scanner)
@@ -132,19 +155,40 @@ class MainActivity : ComponentActivity(), Waiting.Events {
             vpn -> "Keep this open.\n\nA VPN is on. If the computer doesn't find the phone, switch it off for a moment."
             else -> "Keep this open."
         }
+        charger.visibility = if (paired) View.VISIBLE else View.GONE
+        val n = notes.waiting()
+        if (paired && n > 0) detail.append("\n\n${if (n == 1) "1 scan waits" else "$n scans wait"} for the computer")
         pair.text = if (paired) "Pair with another computer" else "Pair with a computer"
     }
 
-    // ---- the QR code ----
-    private fun scan() {
+    // ---- the camera: the computer's QR code, or the stickers ----
+    private fun scan(stickersToo: Boolean) {
+        forCharger = stickersToo
         if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) return requestPermissions(arrayOf(Manifest.permission.CAMERA), CAMERA)
-        hint.text = "Point the camera at the code on the computer"
+        hint.text = if (forCharger) "Hold the phone over the charger, slot 1 on the left" else "Point the camera at the code on the computer"
+        row = emptyList(); marks.show(emptyList()); done.visibility = View.GONE
+        val scan = Scan(); val stickerScan = forCharger
+        reader.options = BarcodeReader.Options(formats = setOf(if (stickerScan) BarcodeReader.Format.DATA_MATRIX else BarcodeReader.Format.QR_CODE), tryHarder = true, tryRotate = true)
         scanner.visibility = View.VISIBLE
         back.isEnabled = true
         camera = LifecycleCameraController(this).apply {
             cameraSelector = CameraSelector.DEFAULT_BACK_CAMERA
             setEnabledUseCases(CameraController.IMAGE_ANALYSIS)
+            // the small squares need more than the usual 640 x 480
+            imageAnalysisResolutionSelector = ResolutionSelector.Builder().setResolutionStrategy(ResolutionStrategy(Size(2560, 1440), ResolutionStrategy.FALLBACK_RULE_CLOSEST_LOWER_THEN_HIGHER)).build()
             setImageAnalysisAnalyzer(reading) { image ->
+                if (stickerScan) {
+                    val r = image.cropRect; val lying = image.imageInfo.rotationDegrees % 180 != 0
+                    val w = (if (lying) r.height() else r.width()).toFloat()
+                    val found = image.use { runCatching { reader.read(it) }.getOrDefault(emptyList()) }.mapNotNull { code ->
+                        val p = code.position; val c = listOf(p.topLeft, p.topRight, p.bottomRight, p.bottomLeft)
+                        Scan.number(code.text ?: "")?.let { n -> Sticker(n, c.sumOf { it.x } / 4f / w, c.sumOf { it.y } / 4f / w) }
+                    }
+                    scan.add(found, SystemClock.elapsedRealtime())
+                    val live = scan.live; val best = scan.best; val sideways = scan.sideways
+                    runOnUiThread { seen(live, best, sideways) }
+                    return@setImageAnalysisAnalyzer
+                }
                 val codes = image.use { runCatching { reader.read(it) }.getOrDefault(emptyList()) }.mapNotNull { it.text }
                 val key = codes.firstNotNullOfOrNull(Waiting::invitation)
                 if (key != null) runOnUiThread { paired(key) }
@@ -163,6 +207,29 @@ class MainActivity : ComponentActivity(), Waiting.Events {
         scanned(); show()
     }
 
+    private fun seen(live: List<Sticker>, best: List<Int>, sideways: Boolean) {
+        if (scanner.visibility != View.VISIBLE) return
+        marks.show(live)
+        if (best.size > row.size) preview.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
+        row = best
+        done.visibility = if (row.isEmpty()) View.GONE else View.VISIBLE
+        done.text = if (row.size == 1) "Save this one" else "Save these ${row.size}"
+        hint.text = when {
+            sideways && live.size > 1 -> "Turn the phone, so that slot 1 is on the left"
+            row.isNotEmpty() -> "From slot 1: ${row.joinToString()}\nNot saved yet"
+            live.isNotEmpty() -> "Hold still ..."
+            else -> "Hold the phone over the charger, slot 1 on the left"
+        }
+    }
+
+    private fun keep() {
+        if (row.isEmpty()) return
+        notes.add(System.currentTimeMillis() / 1000, row)
+        preview.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
+        met = null
+        scanned(); show()
+    }
+
     private fun scanned() {
         camera?.run { clearImageAnalysisAnalyzer(); unbind() }
         camera = null
@@ -175,8 +242,23 @@ class MainActivity : ComponentActivity(), Waiting.Events {
         super.onRequestPermissionsResult(code, permissions, results)
         val yes = results.firstOrNull() == PackageManager.PERMISSION_GRANTED
         when (code) {
-            CAMERA -> if (yes) scan() else detail.text = "Without the camera the phone can't read the code. You can allow it in the phone's settings."
+            CAMERA -> if (yes) scan(forCharger) else detail.text = "Without the camera the phone can't read the code. You can allow it in the phone's settings."
             LOCAL -> restart()
+        }
+    }
+
+    /** The numbers, drawn over the camera picture. */
+    private class Marks(context: Context) : View(context) {
+        private var all = emptyList<Sticker>()
+        private val dp = resources.displayMetrics.density
+        private val back = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xE014532D.toInt() }
+        private val ink = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = -1; textSize = 20 * dp; textAlign = Paint.Align.CENTER; isFakeBoldText = true }
+        fun show(s: List<Sticker>) { all = s; invalidate() }
+        override fun onDraw(canvas: Canvas) = all.forEach {
+            val x = it.x * width; val y = it.y * width - 34 * dp; val t = it.number.toString(); val half = ink.measureText(t) / 2 + 9 * dp
+            canvas.drawRoundRect(x - half, y - 22 * dp, x + half, y + 8 * dp, 9 * dp, 9 * dp, back)
+            canvas.drawText(t, x, y, ink)
+            canvas.drawCircle(it.x * width, it.y * width, 5 * dp, back)
         }
     }
 
