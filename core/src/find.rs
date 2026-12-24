@@ -10,7 +10,12 @@ const ANSWER: &[u8; 4] = b"BMA1";
 /// The biggest network that is searched. Bigger ones are cut to the part around the own address.
 const WIDEST: u8 = 22;
 
-/// Own addresses with the length of their network, private ones only.
+/// Questions to addresses where nobody lives wait in the socket's send buffer for seconds. One socket holds about 200 of
+/// them and then drops the rest, so the addresses are shared out between sockets.
+const PER_SOCKET: usize = 100;
+
+/// Own addresses with the length of their network, private ones only. The network that leads to the internet comes first:
+/// the others are mostly virtual ones (containers, virtual machines).
 pub fn networks() -> io::Result<Vec<(Ipv4Addr, u8)>> {
     let mut all: Vec<_> = if_addrs::get_if_addrs()?
         .into_iter()
@@ -22,6 +27,11 @@ pub fn networks() -> io::Result<Vec<(Ipv4Addr, u8)>> {
         .collect();
     all.sort();
     all.dedup();
+    // connecting a UDP socket sends nothing, it only picks the way out
+    let way_out = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).and_then(|s| s.connect((Ipv4Addr::new(192, 0, 2, 1), 9)).and(s.local_addr()));
+    if let Ok(SocketAddr::V4(own)) = way_out {
+        all.sort_by_key(|(ip, _)| ip != own.ip());
+    }
     Ok(all)
 }
 
@@ -32,15 +42,30 @@ pub fn neighbours(own: Ipv4Addr, len: u8) -> Vec<Ipv4Addr> {
     (first + 1..first + size - 1).map(Ipv4Addr::from_bits).filter(|&a| a != own).collect()
 }
 
+/// Searches one network after the other, until somebody answers.
+pub fn search() -> io::Result<Vec<Ipv4Addr>> {
+    for (own, len) in networks()? {
+        let found = ask(&neighbours(own, len), 3)?;
+        if !found.is_empty() {
+            return Ok(found);
+        }
+    }
+    Ok(Vec::new())
+}
+
 /// Asks all of them up to `rounds` times (a sleeping Wi-Fi radio can miss the first one). Stops after the first round with an answer.
 pub fn ask(targets: &[Ipv4Addr], rounds: u32) -> io::Result<Vec<Ipv4Addr>> {
     let mut question = [0u8; 20];
     question[..4].copy_from_slice(ASK);
     getrandom::fill(&mut question[4..]).map_err(io::Error::other)?;
-    let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0))?;
-    socket.set_nonblocking(true)?;
+    let mut parts = Vec::new();
+    for part in targets.chunks(PER_SOCKET) {
+        let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0))?;
+        socket.set_nonblocking(true)?;
+        parts.push((socket, part));
+    }
     let mut found = Vec::new();
-    let mut listen = || {
+    let mut listen = |socket: &UdpSocket| {
         let mut buf = [0u8; 64];
         // up to 64 at once; errors are "nothing there" or, on Windows, a refusal from an address without the app
         for _ in 0..64 {
@@ -59,17 +84,22 @@ pub fn ask(targets: &[Ipv4Addr], rounds: u32) -> io::Result<Vec<Ipv4Addr>> {
         !found.is_empty()
     };
     for _ in 0..rounds {
-        for &t in targets {
-            let _ = socket.send_to(&question, (t, PORT));
-            listen();
-            std::thread::sleep(Duration::from_millis(1));
+        for (socket, part) in &parts {
+            for &t in *part {
+                let _ = socket.send_to(&question, (t, PORT));
+                listen(socket);
+                std::thread::sleep(Duration::from_millis(1));
+            }
         }
         let end = Instant::now() + Duration::from_millis(600);
+        let mut answered = false;
         while Instant::now() < end {
-            listen();
+            for (socket, _) in &parts {
+                answered |= listen(socket);
+            }
             std::thread::sleep(Duration::from_millis(10));
         }
-        if listen() {
+        if answered {
             break;
         }
     }
