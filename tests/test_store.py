@@ -84,16 +84,41 @@ class Sessions(unittest.TestCase):
         c.say(5, _1=("Charge", "Charging", 2, 1.3, 0.5, 10, 0))
         self.assertEqual(len(c.s.sessions()), 2)
 
-    def test_error_with_the_slot_reported_empty(self):
+    @staticmethod
+    def not_running(slot, *values):
+        p = bytearray(packet({slot: values}))
+        p[17 + 18 * cm2016.SLOTS.index(slot)] = 0
+        return cm2016.parse(bytes(p))
+
+    def test_full_battery_is_still_in(self):
+        """As seen on 2026-12-24: when it is full, the first byte goes to 0, and the values stay."""
+        c = Charger()
+        c.s.packet(c.t, self.not_running("1", "Charge", "Charging", 0, 1.163, 0.5, 0, 0))
+        c.t += 30
+        c.say(5, _1=("Charge", "Charging", 56, 1.466, 0.512, 1418.69, 0))
+        for _ in range(60):
+            c.s.packet(c.t, self.not_running("1", "Charge", "Ready", 56, 1.443, 0, 1427.23, 0))
+            c.t += 1
+        [s] = c.s.sessions()
+        self.assertEqual((s["mode"], s["ended"], s["charged"], s["started"]), ("Ready", None, 1427.23, 1000.0))
+        c.say(2)
+        self.assertIsNotNone(c.s.sessions()[0]["ended"])
+
+    def test_next_battery_in_the_slot_of_a_full_one(self):
+        c = Charger()
+        c.s.packet(c.t, self.not_running("1", "Charge", "Ready", 56, 1.443, 0, 1427.23, 0))
+        c.t += 1
+        c.say(3, _1=("Charge", "Charging", 0, 1.2, 0.5, 0, 0))
+        self.assertEqual([s["mode"] for s in c.s.sessions()], ["Charging", "Ready"])
+
+    def test_refused_battery(self):
         c = Charger()
         c.say(5, _1=("Charge", "Charging", 0, 1.5, 0.5, 0, 0))
-        p = bytearray(packet({"1": ("Error", "Error", 0, 1.5, 0, 0, 0)}))
-        p[17] = 0
-        c.s.packet(c.t, cm2016.parse(bytes(p)))
+        c.s.packet(c.t, self.not_running("1", "Error", "Error", 0, 1.5, 0, 0, 0))
         [s] = c.s.sessions()
-        self.assertEqual((s["error"], s["ended"] is None, c.s.refused), (1, False, {"1": s["id"]}))
+        self.assertEqual((s["error"], c.s.refused), (1, {"1": s["id"]}))
         c.say(1)
-        self.assertEqual(c.s.refused, {})
+        self.assertEqual((c.s.refused, c.s.sessions()[0]["ended"] is None), ({}, False))
 
 
 class Batteries(unittest.TestCase):

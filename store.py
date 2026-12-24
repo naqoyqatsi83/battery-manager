@@ -64,8 +64,6 @@ class Store:
             self.refused.pop(slot, None)
         elif cur:
             self.refused[slot] = cur["id"]
-            if not s["in"]:      # with ERR on its display the charger reports the slot as empty
-                self.db.execute("UPDATE session SET error=1 WHERE id=?", (cur["id"],))
         if cur and (not s["in"] or self._other(t, s, cur)):
             self.db.execute("UPDATE session SET ended=? WHERE id=?", (cur["seen"], cur["id"]))
             del self.open[slot]
@@ -99,7 +97,10 @@ class Store:
 
     @staticmethod
     def _other(t, s, cur):
-        """After a pause in the packets: is this still the same battery? The charger's own clock only goes forward."""
+        """Is this another battery than before? One that was finished doesn't start again by itself, and after a pause in the
+        packets the charger's own clock tells: it only goes forward."""
+        if s["running"] and cur["mode"] in ("Ready", "Error") and s["mode"] not in ("Ready", "Error"):
+            return True
         if t - cur["seen"] < 15:
             return False
         return s["minutes"] < (cur["minutes"] or 0) or (t - cur["seen"] > RESUME and s["minutes"] == 0)
