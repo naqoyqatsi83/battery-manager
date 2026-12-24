@@ -17,7 +17,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import cm2016
-from store import Store
+from store import SIZES, TECHS, Store
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 
@@ -41,7 +41,9 @@ class App:
             out.update({k: self.state[k] for k in ("firmware", "chemistry", "hot")})
             for s in self.state["slots"]:
                 cur = self.store.open.get(s["slot"]) if s["in"] else None
-                out["slots"].append({**s, "session": cur and cur["id"], "battery": cur and cur["battery"],
+                no = cur and cur["battery"]
+                out["slots"].append({**s, "session": cur and cur["id"], "battery": no, "refused": self.store.refused.get(s["slot"]),
+                                     "warning": self.store.warning(s["slot"], no, self.state["chemistry"]),
                                      "chosen": cur and cur["program"], "capacity": cur and cur["capacity"]})
         return out
 
@@ -69,6 +71,8 @@ def handler(app):
                 return self.send(app.live())
             if path == "/api/batteries":
                 return self.send(app.store.batteries())
+            if path == "/api/models":
+                return self.send({"models": app.store.models(), "next": app.store.next_number(), "sizes": SIZES, "techs": TECHS})
             if path == "/api/sessions":
                 m = re.fullmatch(r"battery=(\d+)", query)
                 return self.send(app.store.sessions(int(m[1]) if m else None))
@@ -91,20 +95,29 @@ def handler(app):
                 return self.send({"error": "JSON only"}, code=415)
             try:
                 d = json.loads(self.rfile.read(min(int(self.headers.get("Content-Length") or 0), 10000)))
-                number = lambda x, top: None if x in (None, "") else int(x) if 0 < int(x) <= top else 1 / 0
+                number = lambda k, top: None if d.get(k) in (None, "") else int(d[k]) if 0 < int(d[k]) <= top else 1 / 0
+                text = lambda k: " ".join(str(d.get(k) or "").split())[:80]
+                bought = text("bought")
+                if not re.fullmatch(r"(\d{4}(-(0[1-9]|1[0-2]))?)?", bought):
+                    raise ValueError("bought")
+                out = {"ok": True}
                 if self.path == "/api/assign":
-                    app.store.assign(int(d["session"]), number(d["battery"], 9999))
+                    app.store.assign(int(d["session"]), number("battery", 9999))
+                elif self.path == "/api/model":
+                    out["id"] = app.store.save_model(number("id", 10 ** 9), text("vendor"), text("name"), d["size"], d["tech"], number("rated", 20000))
+                elif self.path == "/api/add":
+                    out["numbers"] = app.store.add(int(d["model"]), number("count", 100) or 1, number("first", 9999), bought, text("note"))
                 elif self.path == "/api/battery":
-                    if d["type"] not in ("AA", "AAA", "C", "D", "9V"):
-                        raise ValueError("type")
-                    app.store.run("INSERT INTO battery(no, type, rated, name, retired) VALUES(?,?,?,?,?) ON CONFLICT(no) DO UPDATE SET "
-                                  "type=excluded.type, rated=excluded.rated, name=excluded.name, retired=excluded.retired",
-                                  number(d["no"], 9999) or 1 / 0, d["type"], number(d.get("rated"), 20000), str(d.get("name") or "")[:60], int(bool(d.get("retired"))))
+                    app.store.save_battery(int(d["no"]), int(d["model"]), bought, text("note"), int(bool(d.get("retired"))))
+                    if number("new", 9999) not in (None, int(d["no"])):
+                        app.store.renumber(int(d["no"]), int(d["new"]))
+                elif self.path in ("/api/delete/battery", "/api/delete/model"):
+                    app.store.delete(self.path.rsplit("/", 1)[1], int(d["id"]))
                 else:
                     return self.send({"error": "not found"}, code=404)
             except (KeyError, TypeError, ValueError, ZeroDivisionError):
                 return self.send({"error": "that doesn't look right"}, code=400)
-            self.send({"ok": True})
+            self.send(out)
 
         def log_message(self, *a):
             pass

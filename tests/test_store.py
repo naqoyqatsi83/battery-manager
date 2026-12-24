@@ -84,12 +84,69 @@ class Sessions(unittest.TestCase):
         c.say(5, _1=("Charge", "Charging", 2, 1.3, 0.5, 10, 0))
         self.assertEqual(len(c.s.sessions()), 2)
 
-    def test_battery_number(self):
+    def test_error_with_the_slot_reported_empty(self):
         c = Charger()
-        c.say(5, _1=("Charge", "Charging", 0, 1.3, 0.5, 0, 0))
-        c.s.assign(c.s.sessions()[0]["id"], 7)
-        self.assertEqual((c.s.batteries()[0]["no"], c.s.batteries()[0]["sessions"]), (7, 1))
-        self.assertEqual(c.s.open["1"]["battery"], 7)
+        c.say(5, _1=("Charge", "Charging", 0, 1.5, 0.5, 0, 0))
+        p = bytearray(packet({"1": ("Error", "Error", 0, 1.5, 0, 0, 0)}))
+        p[17] = 0
+        c.s.packet(c.t, cm2016.parse(bytes(p)))
+        [s] = c.s.sessions()
+        self.assertEqual((s["error"], s["ended"] is None, c.s.refused), (1, False, {"1": s["id"]}))
+        c.say(1)
+        self.assertEqual(c.s.refused, {})
+
+
+class Batteries(unittest.TestCase):
+    def setUp(self):
+        self.c = Charger()
+        self.s = self.c.s
+        self.m = self.s.save_model(None, "Acme", "Ready", "AA", "NiMH LSD", 2000)
+
+    def test_add_and_assign(self):
+        self.assertEqual(self.s.add(self.m, 3, bought="2026"), [1, 2, 3])
+        self.assertEqual(self.s.add(self.m, 1), [4])
+        self.c.say(5, _1=("Charge", "Charging", 0, 1.3, 0.5, 0, 0), _2=("Charge", "Charging", 0, 1.3, 0.5, 0, 0))
+        one, two = self.s.open["1"]["id"], self.s.open["2"]["id"]
+        self.s.assign(one, 2)
+        self.assertEqual([(b["no"], b["sessions"]) for b in self.s.batteries()], [(1, 0), (2, 1), (3, 0), (4, 0)])
+        self.s.assign(two, 2)
+        self.assertEqual((self.s.open["1"]["battery"], self.s.open["2"]["battery"]), (None, 2))
+        self.assertRaises(ValueError, self.s.assign, one, 99)
+
+    def test_numbers_are_not_taken_twice(self):
+        self.s.add(self.m, 1, first=5)
+        self.assertRaises(ValueError, self.s.add, self.m, 3, 4)
+        self.assertEqual([b["no"] for b in self.s.batteries()], [5])
+
+    def test_same_type_is_one_type(self):
+        self.assertEqual(self.s.save_model(None, "Acme", "Ready", "AA", "NiMH LSD", 2000), self.m)
+        other = self.s.save_model(None, "Acme", "Ready", "AAA", "NiMH LSD", 800)
+        self.assertRaises(ValueError, self.s.save_model, other, "Acme", "Ready", "AA", "NiMH LSD", 2000)
+        self.assertRaises(ValueError, self.s.save_model, None, "Acme", "", "AA", "Alkaline", 2000)
+
+    def test_only_mistakes_can_be_deleted(self):
+        self.s.add(self.m, 2)
+        self.assertRaises(ValueError, self.s.delete, "model", self.m)
+        self.c.say(5, _1=("Charge", "Charging", 0, 1.3, 0.5, 0, 0))
+        self.s.assign(self.s.open["1"]["id"], 1)
+        self.assertRaises(ValueError, self.s.delete, "battery", 1)
+        self.s.delete("battery", 2)
+        self.assertEqual([b["no"] for b in self.s.batteries()], [1])
+
+    def test_new_number_keeps_the_history(self):
+        self.s.add(self.m, 2, first=4601)
+        self.c.say(5, _1=("Charge", "Charging", 0, 1.3, 0.5, 0, 0))
+        self.s.assign(self.s.open["1"]["id"], 4601)
+        self.assertRaises(ValueError, self.s.renumber, 4601, 4602)
+        self.s.renumber(4601, 1)
+        self.assertEqual(([(b["no"], b["sessions"]) for b in self.s.batteries()], self.s.open["1"]["battery"]), ([(1, 1), (4602, 0)], 1))
+
+    def test_warnings(self):
+        no = {t: self.s.add(self.s.save_model(None, "Acme", t, "AA", t, 2000), 1)[0] for t in ("NiMH", "NiZn", "Li-ion")}
+        w = lambda slot, tech, chemistry: (self.s.warning(slot, no[tech], chemistry) or [None])[0]
+        self.assertEqual([w("1", "NiMH", "NiMH"), w("1", "NiZn", "NiZn"), w("1", "Li-ion", "NiMH"), w("1", "NiMH", "NiZn"),
+                          w("1", "NiZn", "NiMH"), w("A", "NiMH", "NiMH")], [None, None, True, True, False, False])
+        self.assertIsNone(self.s.warning("1", None, "NiMH"))
 
 
 if __name__ == "__main__":

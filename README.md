@@ -10,7 +10,9 @@ are still good.
 
 - all six slots live: program, voltage, current, charged and discharged capacity
 - curves of voltage, current and capacity for every charge, also as CSV
-- give your batteries numbers: each one gets a history and its health in percent of the rated capacity
+- describe a battery type once (vendor, name, size, technology, capacity), then add as many batteries of it as you have
+- each battery has a number, a history, and its health in percent of the rated capacity
+- a loud warning when a Li-ion battery is in a slot, or when the charger's NiZn setting doesn't match the battery
 - no dependencies: Python 3.9 or newer on Linux, SQLite for the data, one HTML page
 
 ## Start
@@ -25,7 +27,8 @@ opens it to your network. It has no password.
 ## Good to know
 
 - The charger only talks. Programs are chosen on the charger; nothing can be started or stopped from the computer.
-- It can't tell batteries apart. Write a number on each one and type it into the slot's field.
+- It can't tell batteries apart. Write a number on each one, and pick it with *Which battery?* on the slot.
+- The warnings only know what you entered. A Li-ion battery without a number is not recognised: always look at the print.
 - **Capacity** comes from the programs CYCLE and ALIVE: they charge first, then measure a full discharge. CHECK and
   DISCHARGE start with the discharge, so they only tell what was left.
 - The charger falls asleep about a minute after everything is finished.
@@ -40,7 +43,8 @@ opens it to your network. It has no password.
 | `web/index.html` | the page |
 | `record_raw.py` | saves the raw packets, to study the protocol; `--import` reads such a file |
 
-Tests: `python3 -m unittest discover -s tests`
+Tests: `python3 -m unittest discover -s tests`, and `node tests/page.mjs` clicks through the page (Node 22, Chromium).
+`python3 tests/demo.py` starts the page with a pretend charger.
 
 ## Thanks
 

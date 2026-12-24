@@ -10,7 +10,7 @@
     --good: #008a17; --warn: #a86f00; --bad: #c62f30; }
   @media (prefers-color-scheme: dark) { :root { color-scheme: dark; --page: #101010; --card: #191919; --ink: #efefef; --ink2: #9c9c9c; --line: #2e2e2e;
     --blue: #338ced; --orange: #e76624; --good: #0aac23; --warn: #d28e05; --bad: #eb6263; } }
-  * { box-sizing: border-box; }
+  * { box-sizing: border-box; } [hidden] { display: none !important; }
   body { margin: 0; background: var(--page); color: var(--ink); font: 15px/1.45 system-ui, sans-serif; }
   main { max-width: 1180px; margin: 0 auto; padding: 16px; }
   header { display: flex; align-items: baseline; gap: 14px; flex-wrap: wrap; margin-bottom: 14px; }
@@ -23,7 +23,6 @@
   .slot.in { cursor: pointer; } .slot.sel { outline: 2px solid var(--blue); }
   .slot .top { display: flex; justify-content: space-between; align-items: center; gap: 6px; }
   .slot .big { font-size: 27px; font-weight: 600; margin: 8px 0 2px; }
-  .slot input { width: 74px; }
   input, select, button.b { font: inherit; color: inherit; background: var(--page); border: 1px solid var(--line); border-radius: 7px; padding: 4px 8px; }
   button.b { cursor: pointer; }
   .panel { margin-top: 12px; } .charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 14px; margin-top: 10px; }
@@ -36,53 +35,72 @@
   th { color: var(--ink2); font-weight: 500; font-size: 13px; } td.r, th.r { text-align: right; } tr.go { cursor: pointer; } tr.go:hover td { background: var(--page); }
   .bar { display: inline-block; width: 90px; height: 8px; border-radius: 4px; background: var(--line); vertical-align: middle; margin-right: 8px; overflow: hidden; }
   .bar i { display: block; height: 100%; border-radius: 4px; background: currentColor; }
-  form { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 10px; }
+  nav { display: flex; gap: 4px; margin-left: auto; } nav button { font: inherit; color: var(--ink2); background: none; border: 0; border-radius: 8px; padding: 6px 12px; cursor: pointer; }
+  nav button.on { background: var(--card); color: var(--ink); font-weight: 600; box-shadow: 0 0 0 1px var(--line); }
+  .bar2 { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin-bottom: 12px; } .bar2 input { flex: 1; min-width: 160px; max-width: 320px; }
+  button.main { background: var(--blue); border-color: var(--blue); color: #fff; font-weight: 600; } button.del { color: var(--bad); }
+  .warnbox { border-radius: 8px; padding: 7px 9px; margin-top: 8px; font-size: 14px; border: 1px solid var(--warn); }
+  .warnbox.danger { background: var(--bad); border-color: var(--bad); color: #fff; font-weight: 600; } .slot.danger { outline: 3px solid var(--bad); }
+  .slot .who { display: block; width: 100%; text-align: left; margin-top: 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .slot .who.ask { border-color: var(--blue); color: var(--blue); font-weight: 600; }
+  dialog { background: var(--card); color: var(--ink); border: 1px solid var(--line); border-radius: 14px; padding: 18px; width: min(560px, 94vw); max-height: 90vh; } dialog::backdrop { background: #0008; }
+  dialog h3 { margin: 0 0 12px; font-size: 18px; } .fields { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; } .fields label { display: grid; gap: 4px; font-size: 13px; color: var(--ink2); }
+  .fields input, .fields select { font-size: 15px; color: var(--ink); padding: 7px 9px; width: 100%; } .fields .wide { grid-column: 1 / -1; } .fields .check { display: flex; align-items: center; gap: 8px; } .fields .check input { width: auto; }
+  .foot { display: flex; gap: 8px; margin-top: 16px; align-items: center; flex-wrap: wrap; } .foot .gap { flex: 1; }
+  .pick { display: grid; gap: 6px; max-height: 46vh; overflow: auto; margin: 10px 0; } .pick button { font: inherit; color: inherit; text-align: left; background: var(--page); border: 1px solid var(--line); border-radius: 9px; padding: 9px 12px; cursor: pointer; }
+  .pick button:hover, .pick button.on { border-color: var(--blue); }
 </style>
 </head>
 <body>
 <main>
-  <header><h1>Battery manager</h1><span id="status" class="dim">connecting ...</span></header>
-  <div class="slots" id="slots"></div>
+  <header><h1>Battery manager</h1><span id="status" class="dim">connecting ...</span>
+    <nav id="nav"><button data-tab="charger">Charger</button><button data-tab="batteries">Batteries</button><button data-tab="types">Types</button><button data-tab="history">History</button></nav></header>
+  <div class="slots" id="slots" data-in="charger"></div>
   <section class="panel" id="detail" hidden></section>
 
-  <h2>Batteries</h2>
-  <div class="panel" style="margin-top:0">
-    <div class="scroll"><table id="batteries"></table></div>
-    <form id="edit">
-      <label>No. <input name="no" type="number" min="1" max="9999" required style="width:80px"></label>
-      <select name="type" aria-label="Type"><option>AA<option>AAA<option>C<option>D<option>9V</select>
-      <label>Rated <input name="rated" type="number" min="1" max="20000" style="width:90px" placeholder="2000"> mAh</label>
-      <input name="name" maxlength="60" placeholder="Name, e.g. Eneloop 2019" aria-label="Name">
-      <label><input name="retired" type="checkbox"> retired</label>
-      <button class="b">Save</button><span id="saved" class="dim"></span>
-    </form>
-    <p class="dim">Capacity is measured by the charger's programs CYCLE and ALIVE. CHECK and DISCHARGE only tell what was left in the battery.</p>
-  </div>
+  <section data-in="batteries">
+    <div class="bar2"><button class="b main" id="add">+ Add batteries</button><input id="find" type="search" placeholder="Find: number, vendor, size ..." aria-label="Find a battery"><span class="dim" id="count"></span></div>
+    <div class="panel scroll" style="margin-top:0"><table id="batteries"></table></div>
+    <p class="dim">Click a battery to edit it. Health comes from the charger's programs CYCLE and ALIVE; CHECK and DISCHARGE only tell what was left.</p>
+  </section>
 
-  <h2>History <button class="b" id="all" hidden>show all</button></h2>
-  <div class="panel scroll" style="margin-top:0"><table id="history"></table></div>
+  <section data-in="types">
+    <div class="bar2"><button class="b main" id="addtype">+ New type</button><span class="dim">A type is described once: vendor, size, technology, capacity. Batteries of the same type share it.</span></div>
+    <div class="panel scroll" style="margin-top:0"><table id="types"></table></div>
+  </section>
+
+  <section data-in="history">
+    <div class="bar2"><b id="whose">All batteries</b><button class="b" id="all" hidden>show all</button></div>
+    <div class="panel scroll" style="margin-top:0"><table id="history"></table></div>
+  </section>
+  <dialog id="dialog"></dialog>
+  <datalist id="vendors"></datalist>
 </main>
 <script>
 const $ = (id) => document.getElementById(id);
 const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids.filter((k) => k != null)); return e; };
 const get = (u) => fetch(u).then((r) => r.json());
-const post = async (u, d) => { const r = await fetch(u, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(d) }); return r.ok; };
+const post = async (u, d) => { const r = await fetch(u, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(d) }); return r.ok ? r.json() : null; };
 const hm = (m) => `${Math.floor(m / 60)}:${String(Math.floor(m % 60)).padStart(2, "0")}`;
 const when = (t) => new Date(t * 1000).toLocaleString([], { day: "numeric", month: "numeric", year: "2-digit", hour: "2-digit", minute: "2-digit" });
 const mah = (x) => (x == null ? "-" : x < 100 ? x.toFixed(1) : Math.round(x).toString());
 const LOOK = { Charging: ["\u2191", ""], Discharging: ["\u2193", ""], Ready: ["\u2713", "good"], Error: ["!", "bad"], Waiting: ["\u2026", "dim"], Idle: ["", "dim"] };
-let open = null, battery = null, shown = 0;
+let open = null, battery = null, shown = 0, state = null, list = [], types = { models: [], next: 1, sizes: [], techs: [] };
+const TECH = { "NiMH": "NiMH", "NiMH LSD": "NiMH, ready to use", "NiCd": "NiCd", "NiZn": "NiZn (1.6 V)", "Li-ion": "Li-ion 1.5 V (USB)" };
+const VENDORS = ["Ansmann", "Camelion", "Duracell", "Energizer", "Eneloop", "Fujitsu", "GP", "IKEA", "Panasonic", "Sanyo", "Sony", "Varta", "Voltcraft"];
+const label = (m) => [m.vendor, m.name].filter(Boolean).join(" ");
+const long = (m) => `${label(m)}, ${m.size}, ${m.rated} mAh, ${TECH[m.tech]}`;
 
-function slotCard(s, live) {
-  if (!s.in) return el("div", { className: "slot dim" }, el("div", { className: "top" }, el("b", { textContent: `Slot ${s.slot}` })), el("p", { textContent: "empty" }));
-  const [sign, cls] = LOOK[s.mode];
-  const no = el("input", { type: "number", min: 1, max: 9999, value: s.battery ?? "", placeholder: "no.", ariaLabel: `Number of the battery in slot ${s.slot}` });
-  no.onclick = (e) => e.stopPropagation();
-  no.onkeydown = (e) => { e.stopPropagation(); if (e.key === "Enter") no.blur(); };
-  no.onchange = async () => { await post("api/assign", { session: s.session, battery: no.value }); tables(); };
-  const down = s.mode === "Discharging";
-  const card = el("div", { className: "slot in" + (open === s.session ? " sel" : ""), tabIndex: 0, title: "Show the curves" },
-    el("div", { className: "top" }, el("b", { textContent: `Slot ${s.slot}` }), no),
+function slotCard(s) {
+  const top = el("div", { className: "top" }, el("b", { textContent: `Slot ${s.slot}` }));
+  if (s.refused) return el("div", { className: "slot danger" }, top, el("div", { className: "warnbox danger", textContent: "The charger refuses this battery (ERR). Take it out and look what is printed on it." }));
+  if (!s.in) return el("div", { className: "slot dim" }, top, el("p", { textContent: "empty" }));
+  const [sign, cls] = LOOK[s.mode], down = s.mode === "Discharging", b = list.find((x) => x.no === s.battery);
+  const who = el("button", { className: "b who" + (s.battery ? "" : " ask"), textContent: s.battery ? `${s.battery}  ${b ? label(b) : ""}` : "Which battery?" });
+  who.onclick = (e) => { e.stopPropagation(); choose(s); };
+  who.onkeydown = (e) => e.stopPropagation();
+  const danger = s.warning?.[0];
+  const card = el("div", { className: "slot in" + (danger ? " danger" : open === s.session ? " sel" : ""), tabIndex: 0, title: "Show the curves" }, top,
+    s.warning ? el("div", { className: "warnbox" + (danger ? " danger" : ""), textContent: s.warning[1] }) : null, who,
     el("div", { className: "big num", textContent: `${mah(down ? s.discharged : s.charged)} mAh` }),
     el("div", { className: cls }, `${sign} ${s.mode}${s.chosen && s.chosen !== "Charge" ? ` (${s.chosen})` : ""}`),
     el("div", { className: "num dim" }, `${s.v.toFixed(3)} V, ${s.a.toFixed(3)} A`),
@@ -93,15 +111,89 @@ function slotCard(s, live) {
   return card;
 }
 
+// ---- dialogs ----
+const field = (text, input, cls = "") => el("label", { className: cls }, text, input);
+const select = (options, value) => { const s = el("select", {}, ...options.map(([v, t]) => el("option", { value: v, textContent: t }))); if (value != null) s.value = value; return s; };
+function dialog(title, parts, buttons) {
+  const d = $("dialog"), msg = el("span", { className: "bad" }), cancel = el("button", { type: "button", className: "b", textContent: "Cancel" });
+  cancel.onclick = () => d.close();
+  const form = el("form", { style: "display:block;margin:0" }, el("h3", { textContent: title }), ...parts, el("div", { className: "foot" }, ...buttons.left ?? [], msg, el("span", { className: "gap" }), cancel, buttons.save ? el("button", { className: "b main", textContent: buttons.save }) : null));
+  form.onsubmit = async (e) => { e.preventDefault(); if (await buttons.done()) { d.close(); await tables(); tick(); } else msg.textContent = buttons.wrong; };
+  d.replaceChildren(form); if (!d.open) d.showModal();
+}
+const remover = (what, id, text) => { const b = el("button", { type: "button", className: "b del", textContent: "Delete" });
+  b.onclick = async () => { if (confirm(text) && await post(`api/delete/${what}`, { id })) { $("dialog").close(); tables(); } }; return b; };
+
+function typeFields(m = {}) {
+  const v = el("input", { value: m.vendor ?? "", required: true, maxLength: 60, placeholder: "e.g. Varta" }); v.setAttribute("list", "vendors");
+  const n = el("input", { value: m.name ?? "", maxLength: 60, placeholder: "as printed on it" }), r = el("input", { type: "number", min: 1, max: 20000, required: true, value: m.rated ?? "", placeholder: "as printed on it" });
+  const z = select(types.sizes.map((x) => [x, x]), m.size ?? "AA"), t = select(types.techs.map((x) => [x, TECH[x]]), m.tech ?? "NiMH");
+  const hint = el("div", { className: "warnbox danger wide", textContent: "Li-ion batteries must never go into this charger. You can still keep them in the list; the page then warns when one is in a slot." });
+  hint.hidden = t.value !== "Li-ion"; t.onchange = () => { hint.hidden = t.value !== "Li-ion"; };
+  return { box: el("div", { className: "fields" }, field("Vendor", v), field("Name", n), field("Size", z), field("Capacity, mAh", r), field("Technology", t, "wide"), hint),
+    read: () => ({ id: m.id, vendor: v.value, name: n.value, size: z.value, tech: t.value, rated: r.value }) };
+}
+function editType(m) {
+  const f = typeFields(m);
+  dialog(m ? "Battery type" : "New battery type", [f.box, m?.batteries ? el("p", { className: "dim", textContent: `Changes count for all ${m.batteries} batteries of this type.` }) : ""],
+    { left: m && !m.batteries ? [remover("model", m.id, "Delete this type?")] : [], save: "Save", wrong: "That type exists already.", done: () => post("api/model", f.read()) });
+}
+// new batteries; from a slot it is exactly one, and it gets that slot
+function addBatteries(slot) {
+  const f = typeFields(), fresh = el("div", {}, f.box);
+  const kind = select([...types.models.map((m) => [m.id, long(m)]), ["new", "+ a new type ..."]], types.models.length ? types.models.at(-1).id : "new");
+  const count = el("input", { type: "number", min: 1, max: 100, value: 1, required: true }), first = el("input", { type: "number", min: 1, max: 9999, value: types.next, required: true });
+  const bought = el("input", { placeholder: "2026 or 2026-12", pattern: "\\d{4}(-(0[1-9]|1[0-2]))?" }), note = el("input", { maxLength: 80 });
+  const span = el("span", { className: "dim" }), upd = () => { const a = +first.value, n = +count.value; span.textContent = n > 1 ? `Numbers ${a} to ${a + n - 1}` : `Number ${a}`; };
+  const flip = () => { fresh.hidden = kind.value !== "new"; for (const x of fresh.querySelectorAll("input,select")) x.disabled = fresh.hidden; };
+  kind.onchange = flip; count.oninput = first.oninput = upd; flip(); upd();
+  dialog(slot ? `New battery in slot ${slot.slot}` : "Add batteries", [el("div", { className: "fields", style: "margin-bottom:12px" }, field("Type", kind, "wide")), fresh,
+    el("div", { className: "fields", style: "margin-top:12px" }, slot ? null : field("How many", count), field(slot ? "Number on its label" : "First number", first), field("Bought (optional)", bought), field("Note (optional)", note, slot ? "wide" : "")), slot ? "" : el("p", {}, span)],
+  { save: "Add", wrong: "One of the numbers is taken, or something is missing.", done: async () => {
+    const model = kind.value === "new" ? (await post("api/model", { ...f.read(), id: null }))?.id : +kind.value;
+    if (!model) return null;
+    const r = await post("api/add", { model, count: slot ? 1 : count.value, first: first.value, bought: bought.value, note: note.value });
+    if (r && slot) await post("api/assign", { session: slot.session, battery: r.numbers[0] });
+    return r; } });
+}
+function editBattery(b) {
+  const no = el("input", { type: "number", min: 1, max: 9999, required: true, value: b.no }), kind = select(types.models.map((m) => [m.id, long(m)]), b.model);
+  const bought = el("input", { value: b.bought, placeholder: "2026 or 2026-12", pattern: "\\d{4}(-(0[1-9]|1[0-2]))?" }), note = el("input", { maxLength: 80, value: b.note }), retired = el("input", { type: "checkbox", checked: !!b.retired });
+  const hist = el("button", { type: "button", className: "b", textContent: "History" }); hist.onclick = () => { $("dialog").close(); battery = b.no; tables(); tab("history"); };
+  dialog(`Battery ${b.no}`, [el("p", {}, health(b)), el("div", { className: "fields" }, field("Type", kind, "wide"), field("Number", no), field("Bought", bought), field("Note", note, "wide"), field("", retired, "check wide"))],
+    { left: [hist, ...(b.sessions ? [] : [remover("battery", b.no, `Delete battery ${b.no}?`)])], save: "Save", wrong: "That number is taken.",
+      done: () => post("api/battery", { no: b.no, new: no.value, model: +kind.value, bought: bought.value, note: note.value, retired: retired.checked }) });
+  retired.after(" Retired: worn out or gone, but its history stays");
+}
+function choose(s) {
+  const find = el("input", { type: "search", placeholder: "Number or name", ariaLabel: "Find", style: "width:100%" }), box = el("div", { className: "pick" });
+  const take = async (no) => { if (await post("api/assign", { session: s.session, battery: no })) { $("dialog").close(); await tables(); tick(); } };
+  const right = (b) => (b.size === "9V") === "AB".includes(s.slot), matches = () => list.filter((b) => !b.retired && right(b) && hit(b, find.value)).sort((a, b) => (b.no === +find.value) - (a.no === +find.value));
+  const draw = () => box.replaceChildren(...matches().slice(0, 60).map((b) => { const k = el("button", { type: "button", className: b.no === s.battery ? "on" : "" }, el("b", { textContent: `${b.no}  ` }), `${label(b)} `, el("span", { className: "dim", textContent: `${b.size}, ${b.rated} mAh${b.last ? `, last ${when(b.last)}` : ""}` })); k.onclick = () => take(b.no); return k; }));
+  find.oninput = draw; draw();
+  const fresh = el("button", { type: "button", className: "b main", textContent: "+ New battery" }); fresh.onclick = () => addBatteries(s);
+  const none = el("button", { type: "button", className: "b", textContent: "Unknown" }); none.onclick = () => take(null);
+  dialog(`Which battery is in slot ${s.slot}?`, [find, box], { left: [fresh, ...(s.battery ? [none] : [])], wrong: "Nothing found.", done: async () => { const m = matches(); return m.length ? post("api/assign", { session: s.session, battery: m[0].no }) : null; } });
+  find.focus();
+}
+const hit = (b, q) => q.toLowerCase().split(/\s+/).filter(Boolean).every((w) => (/^\d+$/.test(w) ? String(b.no).startsWith(w) || String(b.rated) === w : `${label(b)} ${b.size} ${TECH[b.tech]} ${b.bought} ${b.note}`.toLowerCase().includes(w)));
+
+function tab(name) {
+  if (!["charger", "batteries", "types", "history"].includes(name)) name = "charger";
+  for (const b of $("nav").children) b.classList.toggle("on", b.dataset.tab === name);
+  for (const x of document.querySelectorAll("[data-in]")) x.hidden = x.dataset.in !== name;
+  if (!["charger", "history"].includes(name) && open) { open = null; $("detail").hidden = true; }
+  history.replaceState(null, "", `#${name}`);
+}
+
 let lastSlots = "";
 async function tick() {
   try {
     const d = await get("api/live");
-    $("status").textContent = d.hot ? "The charger is too hot and is waiting" : d.connected ? `connected, ${d.chemistry}` : d.plugged && d.at ? `the charger sleeps or is off, last heard ${when(d.at)}` : "the charger is not connected";
+    state = d; $("status").textContent = d.hot ? "The charger is too hot and is waiting" : d.connected ? `connected, ${d.chemistry}` : d.plugged && d.at ? `the charger sleeps or is off, last heard ${when(d.at)}` : "the charger is not connected";
     $("status").className = d.hot ? "bad" : d.connected ? "good" : "warn";
-    const now = JSON.stringify([d.slots, open]);
-    // a number being typed must survive the refresh
-    if (now !== lastSlots && !$("slots").contains(document.activeElement?.closest("input"))) { lastSlots = now; $("slots").replaceChildren(...d.slots.map((s) => slotCard(s, d))); }
+    const now = JSON.stringify([d.slots, open, list.map((b) => [b.no, label(b)])]);
+    if (now !== lastSlots) { lastSlots = now; $("slots").replaceChildren(...d.slots.map((s) => slotCard(s, d))); }
     if (open && Date.now() - shown > 10000 && d.slots.some((s) => s.session === open)) show(open);
   } catch { $("status").textContent = "the program is not running"; $("status").className = "bad"; }
 }
@@ -164,20 +256,27 @@ const cell = (x, r) => el("td", { className: r ? "r num" : "" }, x);
 const head = (...h) => el("tr", {}, ...h.map((x) => el("th", { textContent: x.replace(">", ""), className: x[0] === ">" ? "r" : "" })));
 
 async function tables() {
-  const [b, h] = await Promise.all([get("api/batteries"), get(`api/sessions${battery ? `?battery=${battery}` : ""}`)]);
-  $("batteries").replaceChildren(head(">No.", "Type", "Name", ">Rated", "Health", ">Times in", "Last"), ...(b.length ? b.map((x) => {
-    const tr = el("tr", { className: "go" + (x.retired ? " dim" : "") }, cell(String(x.no), 1), cell(x.type), cell(x.name + (x.retired ? " (retired)" : "")), cell(x.rated ? `${x.rated} mAh` : "-", 1), cell(health(x)), cell(String(x.sessions), 1), cell(x.last ? when(x.last) : "-"));
-    tr.onclick = () => { battery = x.no; const f = $("edit"); f.no.value = x.no; f.type.value = x.type; f.rated.value = x.rated ?? ""; f.name.value = x.name; f.retired.checked = !!x.retired; $("saved").textContent = ""; tables(); };
-    return tr; }) : [el("tr", {}, Object.assign(el("td", { className: "dim", colSpan: 7 }), { textContent: "None yet. Give the battery in a slot a number, or add one below." }))]));
-  $("all").hidden = !battery;
+  let h; [list, types, h] = await Promise.all([get("api/batteries"), get("api/models"), get(`api/sessions${battery ? `?battery=${battery}` : ""}`)]);
+  const seen = list.filter((b) => hit(b, $("find").value));
+  $("count").textContent = seen.length === list.length ? `${list.length} batteries` : `${seen.length} of ${list.length}`;
+  $("batteries").replaceChildren(head(">No.", "Type", "Size", "Technology", ">Rated", "Health", ">Times in", "Last", "Note"), ...(seen.length ? seen.map((x) => {
+    const tr = el("tr", { className: "go" + (x.retired ? " dim" : "") }, cell(String(x.no), 1), cell(label(x) + (x.retired ? " (retired)" : "")), cell(x.size), cell(x.tech === "Li-ion" ? el("b", { className: "bad", textContent: TECH[x.tech] }) : TECH[x.tech]), cell(`${x.rated} mAh`, 1), cell(health(x)), cell(String(x.sessions), 1), cell(x.last ? when(x.last) : "-"), cell([x.bought, x.note].filter(Boolean).join(", ")));
+    tr.onclick = () => editBattery(x); return tr; }) : [el("tr", {}, Object.assign(el("td", { className: "dim", colSpan: 9 }), { textContent: list.length ? "Nothing found." : "None yet. Add some, or give the battery in a slot a name." }))]));
+  $("types").replaceChildren(head("Vendor", "Name", "Size", "Technology", ">Capacity", ">Batteries"), ...types.models.map((m) => {
+    const tr = el("tr", { className: "go" }, cell(m.vendor), cell(m.name || "-"), cell(m.size), cell(TECH[m.tech]), cell(`${m.rated} mAh`, 1), cell(String(m.batteries), 1)); tr.onclick = () => editType(m); return tr; }));
+  $("vendors").replaceChildren(...[...new Set([...types.models.map((m) => m.vendor), ...VENDORS])].map((value) => el("option", { value })));
+  const mine = list.find((b) => b.no === battery); $("all").hidden = !battery; $("whose").textContent = battery ? `Battery ${battery}${mine ? `, ${label(mine)}` : ""}` : "All batteries";
   $("history").replaceChildren(head("Started", ">Battery", "Slot", "Program", ">Charged", ">Discharged", ">Capacity", ">Time", "End"), ...h.map((s) => {
     const tr = el("tr", { className: "go" }, cell(when(s.started)), cell(s.battery ? String(s.battery) : "-", 1), cell(s.slot), cell(s.program || "-"), cell(`${mah(s.charged)} mAh`, 1), cell(`${mah(s.discharged)} mAh`, 1), cell(s.capacity ? `${mah(s.capacity)} mAh` : "-", 1), cell(hm(s.minutes || 0), 1),
       cell(el("span", { className: s.error ? "bad" : s.mode === "Ready" ? "good" : "", textContent: s.error ? "! error" : !s.ended ? "still in" : s.mode === "Ready" ? "\u2713 finished" : "taken out early" })));
     tr.onclick = () => show(s.id); return tr; }));
 }
 $("all").onclick = () => { battery = null; tables(); };
-$("edit").onsubmit = async (e) => { e.preventDefault(); const f = e.target; const ok = await post("api/battery", { no: f.no.value, type: f.type.value, rated: f.rated.value, name: f.name.value, retired: f.retired.checked }); $("saved").textContent = ok ? "saved" : "that didn't work"; tables(); };
-tick(); tables(); setInterval(tick, 2000); setInterval(tables, 20000);
+$("add").onclick = () => addBatteries();
+$("addtype").onclick = () => editType();
+$("find").oninput = tables;
+for (const b of $("nav").children) b.onclick = () => tab(b.dataset.tab);
+tab(location.hash.slice(1)); tables().then(tick); setInterval(tick, 2000); setInterval(tables, 20000);
 </script>
 </body>
 </html>
