@@ -139,17 +139,22 @@ class Store:
         there = {}
         for x in self.rows("SELECT id, slot FROM session WHERE started <= ? AND (ended IS NULL OR ended >= ?) ORDER BY started", scan["time"] + LATE, scan["time"]):
             there.setdefault(x["slot"], x["id"])      # the first: the one that was in, not one that came just after
-        there = [there[slot] for slot in sorted(there)]
-        known = {b["no"] for b in self.rows("SELECT no FROM battery")}
-        new = [str(n) for n in numbers if n not in known]
+        size = {b["no"]: b["size"] for b in self.rows("SELECT b.no, m.size FROM battery b JOIN model m ON m.id=b.model")}
+        new = [str(n) for n in numbers if n not in size]
+        # 9 V blocks only fit into A and B, everything else only into 1 to 4
+        blocks = [n for n in numbers if size.get(n) == "9V"]
+        round_ones = [n for n in numbers if size.get(n) != "9V"]
+        slots, block_slots = sorted(x for x in there if x not in "AB"), sorted(x for x in there if x in "AB")
         if new:
             problem = "%s %s not in the list yet" % (" and ".join(new), "is" if len(new) == 1 else "are")
         elif len(there) != len(numbers):
             problem = "the charger had %d batteries, the scan %d" % (len(there), len(numbers))
+        elif len(blocks) != len(block_slots):
+            problem = "the charger had %d 9 V blocks, the scan %d" % (len(block_slots), len(blocks))
         else:
             problem = None
-            for session, no in zip(there, numbers):
-                self.assign(session, no)
+            for slot, no in zip(slots + block_slots, round_ones + blocks):
+                self.assign(there[slot], no)
         self.run("UPDATE scan SET problem=? WHERE id=?", problem, scan["id"])
 
     def last_scan(self):

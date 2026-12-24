@@ -154,6 +154,23 @@ class Batteries(unittest.TestCase):
         self.s.scan(11, self.c.t, [5, 2, 3])          # the phone sends it again: nothing happens
         self.assertEqual(self.where()["1"], 1)
 
+    def test_scan_with_a_9_volt_block(self):
+        self.s.add(self.m, 2)
+        self.s.add(self.s.save_model(None, "Acme", "Block", "9V", "NiMH", 200), 1)
+        self.charging("2", "3", "A")
+        self.s.scan(11, self.c.t, [3, 2, 1])          # wherever the block is in the picture
+        self.assertEqual(self.where(), {"2": 2, "3": 1, "A": 3})
+        self.charging("2", "3", "4")
+        self.s.scan(12, self.c.t, [3, 2, 1])
+        self.assertEqual(self.s.last_scan()["problem"], "the charger had 0 9 V blocks, the scan 1")
+
+    def test_corrected_scan_swaps(self):
+        self.s.add(self.m, 3)
+        self.charging("1", "3", "4")
+        self.s.scan(11, self.c.t, [2, 3, 1])
+        self.s.scan(12, self.c.t, [1, 3, 2])
+        self.assertEqual(self.where(), {"1": 1, "3": 3, "4": 2})
+
     def test_scan_that_does_not_fit_changes_nothing(self):
         self.s.add(self.m, 3)
         self.charging("1", "2")
