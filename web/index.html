@@ -144,11 +144,11 @@ function addBatteries(slot) {
   const kind = select([...types.models.map((m) => [m.id, long(m)]), ["new", "+ a new type ..."]], types.models.length ? types.models.at(-1).id : "new");
   const count = el("input", { type: "number", min: 1, max: 100, value: 1, required: true }), first = el("input", { type: "number", min: 1, max: 9999, value: types.next, required: true });
   const bought = el("input", { placeholder: "2026 or 2026-12", pattern: "\\d{4}(-(0[1-9]|1[0-2]))?" }), note = el("input", { maxLength: 80 });
-  const span = el("span", { className: "dim" }), upd = () => { const a = +first.value, n = +count.value; span.textContent = n > 1 ? `Numbers ${a} to ${a + n - 1}` : `Number ${a}`; };
+  const span = el("span", { className: "dim" }), upd = () => { const a = +first.value, n = +count.value; span.textContent = n > 1 ? `They get the numbers ${a} to ${a + n - 1}, one after the other.` : `It gets the number ${a}.`; };
   const flip = () => { fresh.hidden = kind.value !== "new"; for (const x of fresh.querySelectorAll("input,select")) x.disabled = fresh.hidden; };
   kind.onchange = flip; count.oninput = first.oninput = upd; flip(); upd();
   dialog(slot ? `New battery in slot ${slot.slot}` : "Add batteries", [el("div", { className: "fields", style: "margin-bottom:12px" }, field("Type", kind, "wide")), fresh,
-    el("div", { className: "fields", style: "margin-top:12px" }, slot ? null : field("How many", count), field(slot ? "Number on its label" : "First number", first), field("Bought (optional)", bought), field("Note (optional)", note, slot ? "wide" : "")), slot ? "" : el("p", {}, span)],
+    el("div", { className: "fields", style: "margin-top:12px" }, slot ? null : field("How many", count), field(slot ? "Number on its sticker" : "Number on the first sticker", first), field("Bought (optional)", bought), field("Note (optional)", note, slot ? "wide" : "")), slot ? "" : el("p", {}, span)],
   { save: "Add", wrong: "One of the numbers is taken, or something is missing.", done: async () => {
     const model = kind.value === "new" ? (await post("api/model", { ...f.read(), id: null }))?.id : +kind.value;
     if (!model) return null;

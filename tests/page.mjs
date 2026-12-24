@@ -23,9 +23,9 @@ try {
   check("three slots ask which battery", await until(`document.querySelectorAll(".who.ask").length === 3`), await ev(`document.body.innerText`));
 
   await click("Batteries"); check("one tab at a time", (await ev(`[...document.querySelectorAll("[data-in]")].filter((x) => x.offsetHeight).map((x) => x.dataset.in).join()`)) === "batteries");
-  await click("+ Add"); await fill("Vendor", "Acme"); await fill("Name", "Ready"); await fill("Capacity", 2100); await fill("Technology", "NiMH LSD"); await fill("How many", 3); await fill("First number", 4602);
+  await click("+ Add"); await fill("Vendor", "Acme"); await fill("Name", "Ready"); await fill("Capacity", 2100); await fill("Technology", "NiMH LSD"); await fill("How many", 3); await fill("Number on the first", 4602);
   await shot("add"); check("three batteries of a new type", (await save()) && await until(`document.querySelectorAll("#batteries tr.go").length === 3`), await ev(`${D}.innerText`));
-  await click("+ Add"); await fill("First number", 4604); await ev(`${D}.querySelector("form").requestSubmit()`);
+  await click("+ Add"); await fill("Number on the first", 4604); await ev(`${D}.querySelector("form").requestSubmit()`);
   check("a taken number is refused", await until(`${D}.querySelector(".bad").textContent.includes("taken")`)); await click("Cancel", D);
 
   await click("Charger"); await ev(`document.querySelectorAll(".who")[0].click()`); check("the picker offers all three", (await ev(`${D}.querySelectorAll(".pick button").length`)) === 3); await shot("pick");
