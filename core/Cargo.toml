@@ -9,3 +9,8 @@ repository.workspace = true
 [dependencies]
 if-addrs = "0.13"
 getrandom = { version = "0.3", features = ["std"] }
+snow = "0.10"
+data-encoding = "2.11"
+
+[dev-dependencies]
+qrcode = { version = "0.15", default-features = false }

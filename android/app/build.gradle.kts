@@ -5,10 +5,11 @@ android {
     compileSdk { version = release(37) { minorApiLevel = 2 } }
     defaultConfig {
         applicationId = "app.batterymanager"
-        minSdk = 29
+        minSdk = 33
         targetSdk = 37
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 2
+        versionName = "0.2.0"
+        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -16,4 +17,10 @@ android {
     }
 }
 
-dependencies { testImplementation("junit:junit:4.13.2") }
+dependencies {
+    implementation("androidx.activity:activity:1.13.1")
+    implementation("androidx.camera:camera-camera2:1.7.0")
+    implementation("androidx.camera:camera-view:1.7.0")
+    implementation("io.github.zxing-cpp:android:3.2.2")   // reads the codes, on the phone itself
+    testImplementation("junit:junit:4.13.2")
+}

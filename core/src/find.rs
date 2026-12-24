@@ -1,7 +1,7 @@
 //! Finds the phone in the local network. The computer asks every address, the phone only answers: a firewall sees the
 //! answer to a question of its own computer and lets it in, so nobody needs an exception.
-use std::io::{self, BufRead, BufReader, Read, Write};
-use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpStream, UdpSocket};
+use std::io;
+use std::net::{Ipv4Addr, SocketAddr, UdpSocket};
 use std::time::{Duration, Instant};
 
 pub const PORT: u16 = 48160;
@@ -57,7 +57,7 @@ pub fn search() -> io::Result<Vec<Ipv4Addr>> {
 pub fn ask(targets: &[Ipv4Addr], rounds: u32) -> io::Result<Vec<Ipv4Addr>> {
     let mut question = [0u8; 20];
     question[..4].copy_from_slice(ASK);
-    getrandom::fill(&mut question[4..]).map_err(io::Error::other)?;
+    getrandom::fill(&mut question[4..])?;
     let mut parts = Vec::new();
     for part in targets.chunks(PER_SOCKET) {
         let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0))?;
@@ -104,19 +104,6 @@ pub fn ask(targets: &[Ipv4Addr], rounds: u32) -> io::Result<Vec<Ipv4Addr>> {
         }
     }
     Ok(found)
-}
-
-/// Says hello and returns the phone's name.
-pub fn hello(phone: Ipv4Addr, own_name: &str) -> io::Result<String> {
-    let mut s = TcpStream::connect_timeout(&SocketAddr::new(IpAddr::V4(phone), PORT), Duration::from_secs(3))?;
-    s.set_read_timeout(Some(Duration::from_secs(3)))?;
-    s.write_all(format!("BM1 {own_name}\n").as_bytes())?;
-    let mut line = String::new();
-    BufReader::new(s.take(100)).read_line(&mut line)?;
-    match line.strip_prefix("BM1 ").and_then(|l| l.strip_suffix('\n')) {
-        Some(name) => Ok(name.chars().filter(|c| (' '..='~').contains(c)).collect()),
-        None => Err(io::Error::new(io::ErrorKind::InvalidData, "not the battery app")),
-    }
 }
 
 #[cfg(test)]

@@ -1,11 +1,14 @@
 package app.batterymanager
 
-import java.io.InputStream
+import java.io.DataInputStream
+import java.io.DataOutputStream
 import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.ServerSocket
+import java.security.GeneralSecurityException
+import java.util.Base64
 import kotlin.concurrent.thread
 
 /**
@@ -13,20 +16,33 @@ import kotlin.concurrent.thread
  *
  * 1. Search (UDP): the computer asks every address in the network, "BMQ1" + 16 random bytes; the answer is "BMA1" + the
  *    same bytes. The answer is as short as the question, so it can't be used to flood somebody else.
- * 2. Talk (TCP, same port): one line each way. So far only a hello; pairing and encryption come before any real data.
+ * 2. Talk (TCP, same port): encrypted from the first byte (Noise.kt), with the key from the QR code. Messages have two
+ *    bytes with their length in front. Whoever doesn't know the key is cut off without an answer.
  */
-class Waiting(private val phone: String, private val bind: InetAddress? = null, private val onAsked: () -> Unit, private val onMet: (String) -> Unit) {
+class Waiting(private val phone: String, private val key: () -> ByteArray?, private val events: Events, private val at: InetAddress? = null) {
+    interface Events {
+        /** Ties the search to the Wi-Fi, so that the answer doesn't leave through a VPN. */
+        fun tie(socket: DatagramSocket) {}
+        fun met(computer: String) {}
+        fun stranger() {}
+    }
+
     @Volatile private var udp: DatagramSocket? = null
     @Volatile private var tcp: ServerSocket? = null
 
     fun start() {
         stop()
-        val u = DatagramSocket(null).apply { reuseAddress = true; bind(InetSocketAddress(bind, PORT)) }
-        udp = u
-        val t = try { ServerSocket().apply { reuseAddress = true; bind(InetSocketAddress(bind, PORT), 4) } } catch (e: Exception) { stop(); throw e }
-        tcp = t
-        thread(name = "search", isDaemon = true) { untilClosed({ u.isClosed }) { answer(u) } }
-        thread(name = "talk", isDaemon = true) { untilClosed({ t.isClosed }) { talk(t) } }
+        try {
+            val u = DatagramSocket(null).also { udp = it }
+            u.reuseAddress = true
+            events.tie(u)
+            u.bind(InetSocketAddress(at, PORT))
+            val t = ServerSocket().also { tcp = it }
+            t.reuseAddress = true
+            t.bind(InetSocketAddress(at, PORT), 4)
+            thread(name = "search", isDaemon = true) { untilClosed({ u.isClosed }) { answer(u) } }
+            thread(name = "talk", isDaemon = true) { untilClosed({ t.isClosed }) { talk(t) } }
+        } catch (e: Exception) { stop(); throw e }
     }
 
     fun stop() {
@@ -35,7 +51,7 @@ class Waiting(private val phone: String, private val bind: InetAddress? = null, 
     }
 
     private fun untilClosed(closed: () -> Boolean, step: () -> Unit) {
-        while (!closed()) try { step() } catch (_: Exception) { if (!closed()) Thread.sleep(200) }
+        while (!closed()) try { step() } catch (_: Exception) { if (!closed()) Thread.sleep(100) }
     }
 
     private fun answer(socket: DatagramSocket) {
@@ -43,32 +59,39 @@ class Waiting(private val phone: String, private val bind: InetAddress? = null, 
         socket.receive(p)
         val a = answerTo(p.data.copyOf(p.length)) ?: return
         socket.send(DatagramPacket(a, a.size, p.socketAddress))
-        onAsked()
     }
 
     private fun talk(server: ServerSocket) = server.accept().use { s ->
-        s.soTimeout = 3000
-        val hello = line(s.getInputStream())
-        if (hello != null && hello.startsWith("BM1 ")) {
-            s.getOutputStream().write("BM1 ${plain(phone)}\n".toByteArray())
-            onMet(plain(hello.drop(4)))
-        }
+        s.soTimeout = 5000
+        val k = key() ?: return@use
+        val input = DataInputStream(s.getInputStream())
+        val output = DataOutputStream(s.getOutputStream())
+        fun receive() = ByteArray(input.readUnsignedShort().also { if (it > LONGEST) throw GeneralSecurityException("too long") }).also(input::readFully)
+        fun send(b: ByteArray) { output.write(byteArrayOf((b.size shr 8).toByte(), b.size.toByte()) + b); output.flush() }
+
+        val noise = Noise(k, PROLOGUE)
+        val computer = try { plain(String(noise.read(receive()))) } catch (_: GeneralSecurityException) { events.stranger(); return@use }
+        val (answer, channel) = noise.write(phone.toByteArray())
+        send(answer)
+        // only this proves that it isn't a recording of an earlier hello
+        if (channel.open(receive()) != "ready") return@use
+        send(channel.seal("ready"))
+        events.met(computer)
     }
 
     companion object {
         const val PORT = 48160
-        private const val LONGEST = 100
+        private const val LONGEST = 8192
+        private val PROLOGUE = "battery-manager 1".toByteArray()
 
         fun answerTo(q: ByteArray): ByteArray? =
             if (q.size == 20 && String(q, 0, 4, Charsets.US_ASCII) == "BMQ1") "BMA1".toByteArray() + q.copyOfRange(4, 20) else null
 
-        /** One line, or null if it is too long or never ends. */
-        fun line(from: InputStream): String? {
-            val out = StringBuilder()
-            while (out.length <= LONGEST) when (val b = from.read()) { -1 -> return null; 10 -> return out.toString(); else -> out.append(b.toChar()) }
-            return null
-        }
+        /** The key in the computer's QR code, or null if it is some other code. */
+        fun invitation(code: String): ByteArray? =
+            if (!code.startsWith("BMP1.")) null
+            else try { Base64.getUrlDecoder().decode(code.drop(5)).takeIf { it.size == 32 } } catch (_: IllegalArgumentException) { null }
 
-        fun plain(s: String) = s.filter { it in ' '..'~' }.take(40)
+        fun plain(s: String) = s.filter { !it.isISOControl() }.take(40)
     }
 }

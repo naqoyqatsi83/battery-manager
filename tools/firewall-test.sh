@@ -1,7 +1,7 @@
 #!/bin/sh
 # Pretends this Linux computer has a strict firewall towards the phone: whatever the phone sends is dropped, unless it
 # answers something this computer asked. Then looks for the phone. The rule is gone again at the end.
-#   cargo build --example find-phone -p battery-core && sudo sh tools/firewall-test.sh <address of the phone>
+#   cargo build -p battery-core --example phone && sudo sh tools/firewall-test.sh <address of the phone>
 set -eu
 phone=${1:?address of the phone}
 case $phone in *[!0-9.]*) echo "not an IPv4 address"; exit 1 ;; esac
@@ -16,6 +16,6 @@ table inet battery_test {
   }
 }
 RULES
-"$here/target/debug/examples/find-phone" "$phone"
+sudo -u "${SUDO_USER:-root}" "$here/target/debug/examples/phone" at "$phone"
 echo "-- the rule: packets let in as answers, and dropped"
 nft list table inet battery_test | grep counter
