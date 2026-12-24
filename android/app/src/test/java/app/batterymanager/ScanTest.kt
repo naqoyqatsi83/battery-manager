@@ -31,10 +31,17 @@ class ScanTest {
         assertEquals(emptyList<Int>(), s.best)
     }
 
-    @Test fun sideways() {
+    @Test fun phoneAlongTheCharger() {
+        // as in the first real picture: slot 1 at the bottom, slot 2 empty
+        val picture = listOf(Sticker(4602, .55f, .69f), Sticker(4604, .53f, 1.01f), Sticker(4603, .51f, 1.63f))
         val s = Scan()
-        repeat(9) { s.add(listOf(Sticker(1, .50f, .2f), Sticker(2, .48f, .5f), Sticker(3, .52f, .8f)), it * 50L) }
-        assertEquals(true to emptyList<Int>(), s.sideways to s.best)
+        repeat(Scan.STEADY) { s.add(picture, it * 50L) }
+        assertEquals(listOf(4603, 4604, 4602), s.best)
+        s.turn()
+        assertEquals(listOf(4602, 4604, 4603), s.best)
+        repeat(9) { s.add(picture, 500L + it * 50) }
+        assertEquals(listOf(4602, 4604, 4603) to false, s.best to s.firstBottom)
+        assertEquals(true, s.firstLeft)
     }
 
     @Test fun onlyBatteryNumbers() = assertEquals(listOf(4602, null, null, null), listOf("4602", "0012", "12345", "http://x").map(Scan::number))

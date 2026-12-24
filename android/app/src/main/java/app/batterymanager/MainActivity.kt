@@ -48,6 +48,8 @@ class MainActivity : ComponentActivity(), Waiting.Events {
     private lateinit var pair: Button
     private lateinit var charger: Button
     private lateinit var done: Button
+    private lateinit var other: Button
+    private var scan = Scan()
     private lateinit var marks: Marks
     private lateinit var scanner: FrameLayout
     private lateinit var preview: PreviewView
@@ -109,7 +111,12 @@ class MainActivity : ComponentActivity(), Waiting.Events {
             done = button(22f, ::keep)
             addView(LinearLayout(context).apply {
                 orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
-                addView(done, LinearLayout.LayoutParams(-2, -2).apply { bottomMargin = space })
+                other = button(16f) {
+                    scan.turn(); prefs.edit().putBoolean("left", scan.firstLeft).putBoolean("bottom", scan.firstBottom).apply()
+                    seen(scan.live, scan.best)
+                }.apply { text = "Other way round" }
+                addView(done, LinearLayout.LayoutParams(-2, -2).apply { bottomMargin = space / 2 })
+                addView(other, LinearLayout.LayoutParams(-2, -2).apply { bottomMargin = space })
                 addView(hint, LinearLayout.LayoutParams(-1, -2))
             }, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
         }
@@ -165,9 +172,9 @@ class MainActivity : ComponentActivity(), Waiting.Events {
     private fun scan(stickersToo: Boolean) {
         forCharger = stickersToo
         if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) return requestPermissions(arrayOf(Manifest.permission.CAMERA), CAMERA)
-        hint.text = if (forCharger) "Hold the phone over the charger, slot 1 on the left" else "Point the camera at the code on the computer"
-        row = emptyList(); marks.show(emptyList()); done.visibility = View.GONE
-        val scan = Scan(); val stickerScan = forCharger
+        hint.text = if (forCharger) OVER else "Point the camera at the code on the computer"
+        row = emptyList(); marks.show(emptyList()); done.visibility = View.GONE; other.visibility = View.GONE
+        scan = Scan(prefs.getBoolean("left", true), prefs.getBoolean("bottom", true)); val scan = scan; val stickerScan = forCharger
         reader.options = BarcodeReader.Options(formats = setOf(if (stickerScan) BarcodeReader.Format.DATA_MATRIX else BarcodeReader.Format.QR_CODE), tryHarder = true, tryRotate = true)
         scanner.visibility = View.VISIBLE
         back.isEnabled = true
@@ -185,8 +192,8 @@ class MainActivity : ComponentActivity(), Waiting.Events {
                         Scan.number(code.text ?: "")?.let { n -> Sticker(n, c.sumOf { it.x } / 4f / w, c.sumOf { it.y } / 4f / w) }
                     }
                     scan.add(found, SystemClock.elapsedRealtime())
-                    val live = scan.live; val best = scan.best; val sideways = scan.sideways
-                    runOnUiThread { seen(live, best, sideways) }
+                    val live = scan.live; val best = scan.best
+                    runOnUiThread { seen(live, best) }
                     return@setImageAnalysisAnalyzer
                 }
                 val codes = image.use { runCatching { reader.read(it) }.getOrDefault(emptyList()) }.mapNotNull { it.text }
@@ -207,18 +214,18 @@ class MainActivity : ComponentActivity(), Waiting.Events {
         scanned(); show()
     }
 
-    private fun seen(live: List<Sticker>, best: List<Int>, sideways: Boolean) {
+    private fun seen(live: List<Sticker>, best: List<Int>) {
         if (scanner.visibility != View.VISIBLE) return
         marks.show(live)
         if (best.size > row.size) preview.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
         row = best
         done.visibility = if (row.isEmpty()) View.GONE else View.VISIBLE
+        other.visibility = if (row.size > 1) View.VISIBLE else View.GONE
         done.text = if (row.size == 1) "Save this one" else "Save these ${row.size}"
         hint.text = when {
-            sideways && live.size > 1 -> "Turn the phone, so that slot 1 is on the left"
-            row.isNotEmpty() -> "From slot 1: ${row.joinToString()}\nNot saved yet"
+            row.isNotEmpty() -> "Slot 1 first: ${row.joinToString()}\nNot saved yet"
             live.isNotEmpty() -> "Hold still ..."
-            else -> "Hold the phone over the charger, slot 1 on the left"
+            else -> OVER
         }
     }
 
@@ -254,13 +261,19 @@ class MainActivity : ComponentActivity(), Waiting.Events {
         private val back = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xE014532D.toInt() }
         private val ink = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = -1; textSize = 20 * dp; textAlign = Paint.Align.CENTER; isFakeBoldText = true }
         fun show(s: List<Sticker>) { all = s; invalidate() }
-        override fun onDraw(canvas: Canvas) = all.forEach {
-            val x = it.x * width; val y = it.y * width - 34 * dp; val t = it.number.toString(); val half = ink.measureText(t) / 2 + 9 * dp
+        // the order in front, because that is what can be wrong; it isn't the slot, there may be empty ones between
+        override fun onDraw(canvas: Canvas) = all.forEachIndexed { i, it ->
+            val x = it.x * width; val y = it.y * width - 34 * dp; val t = if (all.size > 1) "${ORDER.getOrElse(i) { "" }}  ${it.number}" else "${it.number}"; val half = ink.measureText(t) / 2 + 9 * dp
             canvas.drawRoundRect(x - half, y - 22 * dp, x + half, y + 8 * dp, 9 * dp, 9 * dp, back)
             canvas.drawText(t, x, y, ink)
             canvas.drawCircle(it.x * width, it.y * width, 5 * dp, back)
         }
     }
 
-    private companion object { const val CAMERA = 1; const val LOCAL = 2 }
+    private companion object {
+        const val CAMERA = 1
+        const val LOCAL = 2
+        const val OVER = "Hold the phone over the charger, so that all batteries are in the picture"
+        val ORDER = listOf("1st", "2nd", "3rd", "4th", "5th", "6th")
+    }
 }
