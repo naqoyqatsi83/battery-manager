@@ -138,6 +138,48 @@ class Batteries(unittest.TestCase):
         self.assertEqual((self.s.open["1"]["battery"], self.s.open["2"]["battery"]), (None, 2))
         self.assertRaises(ValueError, self.s.assign, one, 99)
 
+    def charging(self, *slots):
+        self.c.say(3, **{"_" + n: ("Charge", "Charging", 0, 1.3, 0.5, 0, 0) for n in slots})
+
+    def where(self):
+        return {slot: cur["battery"] for slot, cur in self.s.open.items()}
+
+    def test_scan_fills_the_slots_in_order(self):
+        self.s.add(self.m, 5)
+        self.charging("1", "3", "4")
+        self.s.scan(11, self.c.t, [5, 2, 3])
+        self.assertEqual(self.where(), {"1": 5, "3": 2, "4": 3})
+        self.assertIsNone(self.s.last_scan())
+        self.s.assign(self.s.open["1"]["id"], 1)
+        self.s.scan(11, self.c.t, [5, 2, 3])          # the phone sends it again: nothing happens
+        self.assertEqual(self.where()["1"], 1)
+
+    def test_scan_that_does_not_fit_changes_nothing(self):
+        self.s.add(self.m, 3)
+        self.charging("1", "2")
+        self.s.scan(11, self.c.t, [1, 2, 3])
+        self.assertEqual((self.where(), self.s.last_scan()["problem"]), ({"1": None, "2": None}, "the charger had 2 batteries, the scan 3"))
+        self.s.scan(12, self.c.t, [1, 77])
+        self.assertEqual((self.where()["1"], self.s.last_scan()["problem"]), (None, "77 is not in the list yet"))
+
+    def test_scan_before_the_charger_noticed(self):
+        self.s.add(self.m, 2)
+        self.charging("1")
+        self.s.scan(11, self.c.t, [1, 2])
+        self.c.t += 30
+        self.charging("1", "2")
+        self.assertEqual((self.where(), self.s.last_scan()), ({"1": 1, "2": 2}, None))
+
+    def test_scan_collected_after_the_batteries_are_gone(self):
+        self.s.add(self.m, 2)
+        self.charging("1")
+        at = self.c.t - 1
+        self.c.t += 60
+        self.charging()
+        self.charging("1")
+        self.s.scan(11, at, [2])
+        self.assertEqual([x["battery"] for x in self.s.sessions()], [None, 2])
+
     def test_numbers_are_not_taken_twice(self):
         self.s.add(self.m, 1, first=5)
         self.assertRaises(ValueError, self.s.add, self.m, 3, 4)

@@ -36,7 +36,7 @@ class App:
 
     def live(self):
         fresh = self.state is not None and time.time() - self.at < 6
-        out = {"connected": fresh, "plugged": self.plugged, "at": self.at, "slots": []}
+        out = {"connected": fresh, "plugged": self.plugged, "at": self.at, "slots": [], "scan": self.store.last_scan()}
         if self.state:
             out.update({k: self.state[k] for k in ("firmware", "chemistry", "hot")})
             for s in self.state["slots"]:
@@ -103,6 +103,13 @@ def handler(app):
                 out = {"ok": True}
                 if self.path == "/api/assign":
                     app.store.assign(int(d["session"]), number("battery", 9999))
+                elif self.path == "/api/scan":
+                    numbers = [int(n) for n in d["batteries"]]
+                    if not 0 < len(numbers) <= 6 or not all(0 < n <= 9999 for n in numbers):
+                        raise ValueError("batteries")
+                    app.store.scan(int(d["id"]), float(d["time"]), numbers)
+                elif self.path == "/api/scan/seen":
+                    app.store.run("UPDATE scan SET problem=NULL WHERE id=?", int(d["id"]))
                 elif self.path == "/api/model":
                     out["id"] = app.store.save_model(number("id", 10 ** 9), text("vendor"), text("name"), d["size"], d["tech"], number("rated", 20000))
                 elif self.path == "/api/add":

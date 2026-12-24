@@ -14,12 +14,15 @@ CREATE TABLE IF NOT EXISTS session(id INTEGER PRIMARY KEY, slot TEXT NOT NULL, b
   discharged REAL NOT NULL DEFAULT 0, capacity REAL, error INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS sample(session INTEGER NOT NULL REFERENCES session(id), t REAL NOT NULL, v REAL, a REAL, charged REAL,
   discharged REAL, mode TEXT);
+CREATE TABLE IF NOT EXISTS scan(id INTEGER PRIMARY KEY, time REAL NOT NULL, batteries TEXT NOT NULL, problem TEXT);
 CREATE INDEX IF NOT EXISTS sample_session ON sample(session, t);
 """
 SIZES = ["AA", "AAA", "C", "D", "9V"]
 TECHS = ["NiMH", "NiMH LSD", "NiCd", "NiZn", "Li-ion"]      # LSD: low self-discharge, sold as "ready to use"
 EVERY = 5            # seconds between samples at most ...
 AT_LEAST = 60        # ... and at least one this often, also when nothing changes
+RETRY = 600          # a scan that doesn't fit yet is tried again for this long: the charger may only just have woken up
+LATE = 90            # the charger can notice a battery this much later than the phone
 RESUME = 600         # the program was off for less than this: probably the same battery
 
 
@@ -53,8 +56,12 @@ class Store:
 
     def packet(self, t, state):
         with self.lock:
+            before = set(self.open)
             for s in state["slots"]:
                 self._slot(t, s, state["chemistry"])
+            if set(self.open) - before:
+                for scan in self.rows("SELECT * FROM scan WHERE problem IS NOT NULL AND time > ?", t - RETRY):
+                    self._match(scan)
             self.db.commit()
 
     def _slot(self, t, s, chemistry):
@@ -116,6 +123,39 @@ class Store:
                     cur["battery"] = None
                     self.run("UPDATE session SET battery=NULL WHERE id=?", cur["id"])
             self.run("UPDATE session SET battery=? WHERE id=?", no, session)
+
+    def scan(self, id, time, batteries):
+        """What the phone saw in the charger, from left to right. The same scan may come twice."""
+        with self.lock:
+            if not batteries or len(set(batteries)) != len(batteries):
+                raise ValueError("batteries")
+            if not self.rows("SELECT 1 FROM scan WHERE id=?", id):
+                self.run("INSERT INTO scan VALUES(?,?,?,'')", id, time, " ".join(map(str, batteries)))
+                self._match(self.rows("SELECT * FROM scan WHERE id=?", id)[0])
+
+    def _match(self, scan):
+        """The phone knows the order, the charger knows the slots: with the same count on both sides it is clear who is where."""
+        numbers = [int(n) for n in scan["batteries"].split()]
+        there = {}
+        for x in self.rows("SELECT id, slot FROM session WHERE started <= ? AND (ended IS NULL OR ended >= ?) ORDER BY started", scan["time"] + LATE, scan["time"]):
+            there.setdefault(x["slot"], x["id"])      # the first: the one that was in, not one that came just after
+        there = [there[slot] for slot in sorted(there)]
+        known = {b["no"] for b in self.rows("SELECT no FROM battery")}
+        new = [str(n) for n in numbers if n not in known]
+        if new:
+            problem = "%s %s not in the list yet" % (" and ".join(new), "is" if len(new) == 1 else "are")
+        elif len(there) != len(numbers):
+            problem = "the charger had %d batteries, the scan %d" % (len(there), len(numbers))
+        else:
+            problem = None
+            for session, no in zip(there, numbers):
+                self.assign(session, no)
+        self.run("UPDATE scan SET problem=? WHERE id=?", problem, scan["id"])
+
+    def last_scan(self):
+        """The newest scan, if it still needs a human."""
+        r = self.rows("SELECT * FROM scan ORDER BY time DESC, id DESC LIMIT 1")
+        return r[0] if r and r[0]["problem"] else None
 
     def models(self):
         return self.rows("SELECT m.*, count(b.no) batteries FROM model m LEFT JOIN battery b ON b.model=m.id "

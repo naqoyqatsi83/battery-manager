@@ -54,6 +54,7 @@
 <main>
   <header><h1>Battery manager</h1><span id="status" class="dim">connecting ...</span>
     <nav id="nav"><button data-tab="charger">Charger</button><button data-tab="batteries">Batteries</button><button data-tab="types">Types</button><button data-tab="history">History</button></nav></header>
+  <div class="warnbox" id="scan" style="margin:0 0 12px" hidden></div>
   <div class="slots" id="slots" data-in="charger"></div>
   <section class="panel" id="detail" hidden></section>
 
@@ -186,12 +187,17 @@ function tab(name) {
   history.replaceState(null, "", `#${name}`);
 }
 
-let lastSlots = "";
+let lastSlots = "", scanShown;
 async function tick() {
   try {
     const d = await get("api/live");
     state = d; $("status").textContent = d.hot ? "The charger is too hot and is waiting" : d.connected ? `connected, ${d.chemistry}` : d.plugged && d.at ? `the charger sleeps or is off, last heard ${when(d.at)}` : "the charger is not connected";
     $("status").className = d.hot ? "bad" : d.connected ? "good" : "warn";
+    if (d.scan?.id !== scanShown) {
+      scanShown = d.scan?.id; $("scan").hidden = !d.scan;
+      if (d.scan) { const ok = el("button", { className: "b", textContent: "OK" }); ok.onclick = async () => { await post("api/scan/seen", { id: d.scan.id }); tick(); };
+        $("scan").replaceChildren(`Scan of ${when(d.scan.time)} (${d.scan.batteries.replaceAll(" ", ", ")}) doesn't fit: ${d.scan.problem}. Scan again, or choose the batteries below. `, ok); }
+    }
     const now = JSON.stringify([d.slots, open, list.map((b) => [b.no, label(b)])]);
     if (now !== lastSlots) { lastSlots = now; $("slots").replaceChildren(...d.slots.map((s) => slotCard(s, d))); }
     if (open && Date.now() - shown > 10000 && d.slots.some((s) => s.session === open)) show(open);

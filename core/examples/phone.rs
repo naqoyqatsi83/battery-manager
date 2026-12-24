@@ -1,11 +1,12 @@
 //! The computer's side of the phone connection, until there is a window for it:
 //!   cargo run -p battery-core --example phone -- pair       shows a QR code for the app to scan, and waits for the phone
 //!   cargo run -p battery-core --example phone               finds the paired phone and says hello
+//!   cargo run -p battery-core --example phone -- watch      keeps looking, and hands every scan to the battery manager (port 8016)
 //!   ... -- at <address>                                     the same, without the search
 //! The key is kept in ~/.local/share/battery-manager/phone.key (or PHONE_KEY=<file>), readable only by you.
 use battery_core::{find, pair};
-use std::io::{self, Write};
-use std::net::Ipv4Addr;
+use std::io::{self, Read, Write};
+use std::net::{Ipv4Addr, TcpStream};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -50,6 +51,48 @@ fn phones(at: Option<Ipv4Addr>) -> io::Result<Vec<Ipv4Addr>> {
     at.map_or_else(find::search, |a| find::ask(&[a], 3))
 }
 
+/// Gives one scan to the Python program. Only when it has it, the phone may forget it.
+fn hand_over(s: &pair::Scan) -> io::Result<()> {
+    let body = format!("{{\"id\":{},\"time\":{},\"batteries\":{:?}}}", s.id, s.time, s.batteries);
+    let mut c = TcpStream::connect_timeout(&([127, 0, 0, 1], 8016).into(), Duration::from_secs(2))?;
+    c.set_read_timeout(Some(Duration::from_secs(5)))?;
+    write!(c, "POST /api/scan HTTP/1.0\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}", body.len())?;
+    let mut answer = String::new();
+    c.take(10_000).read_to_string(&mut answer)?;
+    match answer.split(' ').nth(1) {
+        Some("200") => Ok(()),
+        code => Err(io::Error::other(format!("the battery manager said {code:?}"))),
+    }
+}
+
+/// The phone only answers while the app is open. Its last address is asked often, the whole network seldom.
+fn watch(key: &pair::Key) -> io::Result<()> {
+    let mut last: Option<Ipv4Addr> = None;
+    let mut searched: Option<Instant> = None;
+    loop {
+        let mut here = last.map_or_else(|| Ok(Vec::new()), |a| find::ask(&[a], 1)).unwrap_or_default();
+        if here.is_empty() && searched.is_none_or(|t| t.elapsed() > Duration::from_secs(if last.is_some() { 300 } else { 30 })) {
+            here = find::search().unwrap_or_default();
+            searched = Some(Instant::now());
+        }
+        for p in here {
+            let Ok(mut t) = pair::talk(p, key, NAME) else { continue };
+            last = Some(p);
+            let done = t.scans().and_then(|all| {
+                for s in &all {
+                    hand_over(s)?;
+                    println!("scan {}: {:?}", s.id, s.batteries);
+                }
+                t.got(&all)
+            });
+            if let Err(e) = done {
+                println!("not collected, trying again: {e}");
+            }
+        }
+        std::thread::sleep(Duration::from_secs(3));
+    }
+}
+
 fn main() -> io::Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let at = args.iter().position(|a| a == "at").map(|i| args[i + 1].parse().expect("an IPv4 address"));
@@ -76,6 +119,9 @@ fn main() -> io::Result<()> {
         println!("No phone is paired yet: start this with \"pair\".");
         std::process::exit(1);
     };
+    if args.first().is_some_and(|a| a == "watch") {
+        return watch(&key);
+    }
     let start = Instant::now();
     let all = phones(at)?;
     println!("{} answered, {:.1} s", all.len(), start.elapsed().as_secs_f32());
