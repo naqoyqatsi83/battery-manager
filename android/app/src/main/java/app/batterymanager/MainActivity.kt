@@ -5,6 +5,7 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.os.Build
@@ -15,6 +16,7 @@ import android.view.Gravity
 import android.view.HapticFeedbackConstants
 import android.view.View
 import android.view.WindowInsets
+import android.view.WindowInsetsController
 import android.view.WindowManager
 import android.widget.Button
 import android.widget.CheckBox
@@ -99,11 +101,15 @@ class MainActivity : ComponentActivity() {
             }, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
         }
         plain = big.currentTextColor
-        val version = text(14f).apply { alpha = .6f; text = "Version ${packageManager.getPackageInfo(packageName, 0).versionName}" }
+        val version = text(14f).apply { alpha = .85f; text = "Version ${packageManager.getPackageInfo(packageName, 0).versionName}" }
         setContentView(FrameLayout(this).apply {
             addView(box); addView(version, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM)); addView(scanner)
             setOnApplyWindowInsetsListener { v, i -> i.getInsets(WindowInsets.Type.systemBars()).let { v.setPadding(it.left, it.top, it.right, it.bottom) }; i }
         })
+        // dark clock and symbols at the top on a light background
+        val night = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
+        val bars = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+        window.insetsController?.setSystemBarsAppearance(if (night) 0 else bars, bars)
         onBackPressedDispatcher.addCallback(this, back)
         if (Build.VERSION.SDK_INT >= 37) requestPermissions(arrayOf(Manifest.permission.ACCESS_LOCAL_NETWORK), LOCAL)
         else if (link.key() != null && link.background) allowNotices()
