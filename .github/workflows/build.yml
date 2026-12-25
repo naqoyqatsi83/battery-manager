@@ -21,6 +21,7 @@ jobs:
     outputs:
       version: ${{ steps.v.outputs.version }}
     steps:
+      - uses: actions/checkout@v4
       - id: v
         run: |
           case "$GITHUB_REF" in
@@ -28,6 +29,9 @@ jobs:
             *) v="0.0.$GITHUB_RUN_NUMBER" ;;
           esac
           echo "$v" | grep -qE '^[0-9]+\.[0-9]+\.[0-9]+$' || { echo "not a version: $v"; exit 1; }
+          case "$GITHUB_REF" in
+            refs/tags/v*) grep -qx "version = \"$v\"" Cargo.toml || { echo "Cargo.toml has another version"; exit 1; } ;;
+          esac
           echo "version=$v" >> "$GITHUB_OUTPUT"
 
   windows:
