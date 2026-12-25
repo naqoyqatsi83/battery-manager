@@ -1,7 +1,7 @@
 //! The windows in the window: adding, editing, choosing.
 use crate::draw::{ORANGE, RED, dim, duration, strong_button, when};
 use crate::pages::{end, hit, label, tech};
-use crate::stickers::{Paper, Sheet};
+use crate::stickers::{HOW, Paper, Sheet};
 use crate::{App, Data};
 use battery_core::store::{Battery, Model, SIZES, Session, TECHS};
 use eframe::egui::{self, Align, ComboBox, DragValue, Grid, Layout, RichText, TextEdit, Ui, vec2};
@@ -381,7 +381,18 @@ impl App {
                 if !taken.is_empty() && s.count > 1 {
                     ui.label(RichText::new(format!("Already in use: {}", taken.join(", "))).color(ORANGE));
                 }
-                ui.label(RichText::new("Print on sticker paper at 100 %, not \"fit to page\". The + points to the plus pole. Plastic labels last; paper needs clear tape over it. Keep both ends of the battery free.").color(dim(ui)));
+                ui.add_space(2.0);
+                let notes = HOW.into_iter().chain([
+                    "Measure the line at the bottom of the sheet: it must be 100 mm long.",
+                    "Plastic labels last, paper needs clear tape over it. Keep both ends of the battery free.",
+                ]);
+                for note in notes {
+                    ui.horizontal_top(|ui| {
+                        ui.spacing_mut().item_spacing.x = 6.0;
+                        ui.label(RichText::new("-").color(dim(ui)));
+                        ui.add(egui::Label::new(RichText::new(note).color(dim(ui))).wrap());
+                    });
+                }
                 foot(ui, Some("Make the sheet"), false, &self.problem)
             }
             Form::Remove(s) => {

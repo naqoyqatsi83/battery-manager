@@ -11,8 +11,18 @@ const MARGIN: f64 = 12.0;
 const GAP: f64 = 2.0;
 /// White around the code, in dots.
 const QUIET: f64 = 1.5;
-/// Room for the ruler at the bottom.
-const FOOT: f64 = 12.0;
+/// Room for the ruler and the notes at the bottom.
+const FOOT: f64 = 24.0;
+const RULER: f64 = 100.0;
+
+/// On the sheet, and in the window. The poles of a 9 V block are both at the same end, and in the charger that is the end where
+/// round batteries have their minus.
+pub const HOW: [&str; 4] = [
+    "Print at 100 % (\"actual size\"), without \"fit to page\".",
+    "Stick it on the side that faces up in the charger: the camera has to see it.",
+    "Round batteries can be turned. The + points to the plus pole.",
+    "9 V blocks can't: put the block in first and look which side is up. The + points away from its contacts.",
+];
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Paper {
@@ -74,15 +84,14 @@ impl Sheet {
             format!("{:.3} {:.3} m {:.3} {:.3} l S\n", x1 * POINTS, y1 * POINTS, x2 * POINTS, y2 * POINTS)
         };
         let mut out = String::from("0 G 0.6 w\n");
-        out += &(line(MARGIN, y, MARGIN + 50.0, y)
+        out += &(line(MARGIN, y, MARGIN + RULER, y)
             + &line(MARGIN, y - 1.5, MARGIN, y + 1.5)
-            + &line(MARGIN + 50.0, y - 1.5, MARGIN + 50.0, y + 1.5));
-        out + &text(
-            MARGIN + 54.0,
-            y - 1.0,
-            9.0,
-            "This line must be 50 mm long. If not, print again at 100 % (\"actual size\"), without \"fit to page\".",
-        )
+            + &line(MARGIN + RULER, y - 1.5, MARGIN + RULER, y + 1.5));
+        out += &text(MARGIN + RULER + 3.0, y - 1.0, 9.0, "This line must be 100 mm long.");
+        for (i, l) in HOW.iter().enumerate() {
+            out += &text(MARGIN, y + 4.0 + 4.2 * (HOW.len() - 1 - i) as f64, 9.0, l);
+        }
+        out
     }
 
     fn sticker(&self, out: &mut String, x: f64, y: f64, number: i64) -> Result<(), String> {
@@ -162,7 +171,7 @@ mod tests {
     fn sheets() {
         let mut s = Sheet { first: 1, count: 1, big: false, paper: Paper::A4, used: 0 };
         let (columns, rows) = s.grid();
-        assert!(columns >= 8 && rows >= 25, "{columns} x {rows}");
+        assert!(columns >= 8 && rows >= 24, "{columns} x {rows}");
         s.count = columns * rows;
         let count = |s: &Sheet| String::from_utf8(s.pdf().unwrap()).unwrap().matches("/Type /Page ").count();
         assert_eq!(count(&s), 1);
