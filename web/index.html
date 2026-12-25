@@ -277,7 +277,7 @@ async function tables() {
   const mine = list.find((b) => b.no === battery); $("all").hidden = !battery; $("whose").textContent = battery ? `Battery ${battery}${mine ? `, ${label(mine)}` : ""}` : "All batteries";
   $("history").replaceChildren(head("Started", ">Battery", "Slot", "Program", ">Charged", ">Discharged", ">Capacity", ">Time", "End"), ...h.map((s) => {
     const tr = el("tr", { className: "go" }, cell(when(s.started)), cell(s.battery ? String(s.battery) : "-", 1), cell(s.slot), cell(s.program || "-"), cell(`${mah(s.charged)} mAh`, 1), cell(`${mah(s.discharged)} mAh`, 1), cell(s.capacity ? `${mah(s.capacity)} mAh` : "-", 1), cell(hm(s.minutes || 0), 1),
-      cell(el("span", { className: s.error ? "bad" : s.mode === "Ready" ? "good" : "", textContent: s.error ? "! error" : !s.ended ? "still in" : s.mode === "Ready" ? "\u2713 finished" : "taken out early" })));
+      cell(el("span", { className: s.error ? "bad" : s.mode === "Ready" ? "good" : "", textContent: s.error ? "! error" : !s.ended ? (s.mode === "Ready" ? "\u2713 finished, still in" : "still in") : s.mode === "Ready" ? "\u2713 finished" : "taken out early" })));
     tr.onclick = () => show(s.id); return tr; }));
 }
 $("all").onclick = () => { battery = null; tables(); };

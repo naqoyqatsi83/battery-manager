@@ -5,6 +5,7 @@ import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 import cm2016
+from battery_manager import App
 from store import Store
 
 
@@ -119,6 +120,25 @@ class Sessions(unittest.TestCase):
         self.assertEqual((s["error"], c.s.refused), (1, {"1": s["id"]}))
         c.say(1)
         self.assertEqual((c.s.refused, c.s.sessions()[0]["ended"] is None), ({}, False))
+
+
+class Restart(unittest.TestCase):
+    def test_the_charger_sleeps_while_the_program_starts_again(self):
+        c = Charger()
+        c.say(5, _3=("Cycle", "Charging", 694, 1.55, 1.0, 2448, 2159), _1=("Charge", "Charging", 3, 1.4, 0.5, 20, 0))
+        c.say(5, _3=("Cycle", "Ready", 694, 1.525, 0, 2448, 2159))
+        app = App(c.s)
+        d = app.live()
+        self.assertEqual((d["connected"], d["busy"], d["at"], [s["slot"] for s in d["slots"] if s["in"]]), (False, False, 1009.0, ["3"]))
+        self.assertEqual((d["slots"][2]["mode"], d["slots"][2]["v"], d["slots"][2]["charged"]), ("Ready", 1.525, 2448))
+
+    def test_silence_in_the_middle_of_a_charge(self):
+        c = Charger()
+        c.say(5, _1=("Charge", "Charging", 3, 1.4, 0.5, 20, 0))
+        self.assertTrue(App(c.s).live()["busy"])
+
+    def test_empty_database(self):
+        self.assertEqual(App(Store(":memory:")).live()["slots"], [])
 
 
 class Batteries(unittest.TestCase):

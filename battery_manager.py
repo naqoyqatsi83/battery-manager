@@ -23,8 +23,11 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 
 
 class App:
-    def __init__(self, store):
-        self.store, self.state, self.at, self.plugged = store, None, 0, False
+    def __init__(self, store, device=""):
+        self.store, self.device = store, device
+        # until the charger speaks: what was known when the program stopped. It may be asleep for hours
+        self.state, self.at = store.remembered()
+        self.plugged = None      # not known yet
 
     def listen(self, device, stop):
         for p in cm2016.listen(device, stop):
@@ -36,7 +39,8 @@ class App:
 
     def live(self):
         fresh = self.state is not None and time.time() - self.at < 6
-        out = {"connected": fresh, "plugged": self.plugged, "at": self.at, "slots": [], "scan": self.store.last_scan()}
+        plugged = os.path.exists(self.device) if self.plugged is None else self.plugged
+        out = {"connected": fresh, "plugged": plugged, "at": self.at, "slots": [], "scan": self.store.last_scan()}
         if self.state:
             # finished with everything, the charger goes to sleep after a minute. Silence in the middle of a program is something else
             out["busy"] = any(s["running"] for s in self.state["slots"])
@@ -145,7 +149,7 @@ def main():
     a.add_argument("--import", dest="raw")
     a = a.parse_args()
     os.makedirs(os.path.dirname(os.path.abspath(a.db)), exist_ok=True)
-    app = App(Store(a.db))
+    app = App(Store(a.db), a.device)
     if a.raw:
         with open(a.raw, "rb") as f:
             n = 0

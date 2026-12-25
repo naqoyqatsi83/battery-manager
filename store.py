@@ -2,7 +2,7 @@
 import sqlite3
 import threading
 
-from cm2016 import CHOSEN
+from cm2016 import CHOSEN, SLOTS
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS model(id INTEGER PRIMARY KEY, vendor TEXT NOT NULL, name TEXT NOT NULL DEFAULT '', size TEXT NOT NULL,
@@ -56,6 +56,20 @@ class Store:
             c = self.db.execute(sql, args)
             self.db.commit()
             return c
+
+    def remembered(self):
+        """The charger's last known state from the database, in the form of cm2016.parse(), and when that was."""
+        r = self.rows("SELECT * FROM session ORDER BY seen DESC LIMIT 1")
+        if not r:
+            return None, 0
+        slots = []
+        for slot in SLOTS:
+            cur = self.open.get(slot)
+            v = self.rows("SELECT v FROM sample WHERE session=? ORDER BY t DESC LIMIT 1", cur["id"]) if cur else None
+            slots.append({"slot": slot, "in": bool(cur), "running": bool(cur) and cur["mode"] not in ("Ready", "Error"),
+                          "program": cur and cur["program"] or "Idle", "mode": cur and cur["mode"] or "Idle", "minutes": cur and cur["minutes"] or 0,
+                          "v": v[0]["v"] if v else 0, "a": 0, "charged": cur["charged"] if cur else 0, "discharged": cur["discharged"] if cur else 0})
+        return {"firmware": "", "chemistry": r[0]["chemistry"], "hot": False, "slots": slots}, r[0]["seen"]
 
     def packet(self, t, state):
         with self.lock:
