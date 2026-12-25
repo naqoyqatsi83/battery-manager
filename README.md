@@ -1,3 +1,16 @@
+<p align="center">
+  <img src="https://img.shields.io/badge/rust-1.100-orange?style=for-the-badge&logo=rust&logoColor=white" alt="Rust 1.100">
+  <img src="https://img.shields.io/badge/Linux-1793D1?style=for-the-badge&logo=linux&logoColor=white" alt="Linux">
+  <img src="https://img.shields.io/badge/Windows-0078D6?style=for-the-badge&logo=windows&logoColor=white" alt="Windows">
+  <img src="https://img.shields.io/badge/app-Android%2013%2B-3DDC84?style=for-the-badge&logo=android&logoColor=white" alt="App for Android 13 and newer">
+  <img src="https://img.shields.io/badge/GUI-egui-4B8BBE?style=for-the-badge" alt="egui">
+  <img src="https://img.shields.io/badge/charger-Voltcraft%20CM%202016-C8102E?style=for-the-badge" alt="Voltcraft Charge Manager 2016">
+  <img src="https://img.shields.io/badge/cloud-none-2E7D32?style=for-the-badge" alt="No cloud">
+  <img src="https://img.shields.io/badge/status-beta-yellow?style=for-the-badge" alt="Beta">
+  <img src="https://img.shields.io/badge/made%20with-Claude%20Code-D97757?style=for-the-badge&logo=claude&logoColor=white" alt="Made with Claude Code">
+  <img src="https://img.shields.io/badge/license-MIT-green?style=for-the-badge" alt="MIT License">
+</p>
+
 # Battery manager
 
 A replacement for the Windows software of the **Voltcraft Charge Manager 2016** (CM 2016) battery charger, for Linux and
@@ -11,6 +24,7 @@ good.
 - **No typing:** small stickers on the batteries, one look with the phone's camera, and it knows which one is in which slot.
   The phone asks by itself when something new is in the charger
 - **Warnings** for Li-ion batteries in the charger, a wrong NiZn setting, and charging that is too fast for the battery
+- **Made for testing, too:** a charge that was only a try can be removed from the history, and put back
 - **Several computers, one history**, through any common folder: a NAS, Nextcloud, Syncthing, Dropbox, OneDrive
 - **Everything stays at home:** no account, no cloud, no server
 
