@@ -6,6 +6,7 @@ mod draw;
 mod forms;
 mod pages;
 mod service;
+mod stickers;
 #[cfg(test)]
 mod tests;
 mod work;

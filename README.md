@@ -55,8 +55,9 @@ other way round, so no firewall needs an exception. Both must be in the same net
 - The charger only talks. Programs and currents are chosen on the charger; nothing can be started or stopped from the computer.
 - **Capacity** comes from the programs CYCLE and ALIVE: they charge first, then measure a full discharge. It depends on the
   discharge current, so always use the same. The page of a battery shows the one the manual recommends.
-- **Stickers** go on with the number towards the plus pole. The app takes the order of the slots from that, however the phone is
-  held. They are Data Matrix codes that contain only the number, 1 to 9999.
+- **Stickers:** *Batteries > Stickers* makes a sheet to print, as a PDF. They go on with the **+** towards the plus pole: the app takes
+  the order of the slots from that, however the phone is held. They are Data Matrix codes that contain only the number, 1 to
+  9999. Plastic labels last; paper needs clear tape over it.
 - The warnings only know what you entered. A Li-ion battery without a number is not recognised: always look at the print.
 - The charger falls asleep about a minute after everything is finished.
 

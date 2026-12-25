@@ -549,6 +549,9 @@ impl App {
             if ui.button("Types").clicked() {
                 self.form = Form::Types;
             }
+            if ui.button("Stickers").clicked() {
+                self.form = Form::stickers(&self.data, None);
+            }
         });
         let seen: Vec<Battery> = self.data.batteries.iter().filter(|b| hit(b, &self.find)).cloned().collect();
         if seen.is_empty() {
@@ -642,6 +645,9 @@ impl App {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if ui.button("Edit").clicked() {
                     self.form = Form::edit(&b);
+                }
+                if ui.button("Sticker").clicked() {
+                    self.form = Form::stickers(&self.data, Some(b.no));
                 }
             });
         });

@@ -108,6 +108,13 @@ mod system {
     }
 }
 
+/// Opens a file with the program that is meant for it.
+pub fn show(file: &std::path::Path) -> io::Result<()> {
+    // explorer always says that it failed
+    let program = if cfg!(windows) { "explorer" } else { "xdg-open" };
+    Command::new(program).arg(file).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().map(drop)
+}
+
 /// The address of a share that was opened in GNOME's file manager, from the path it gets there. None for other folders.
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 fn share(folder: &str) -> Option<String> {

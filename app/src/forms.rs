@@ -1,6 +1,7 @@
 //! The windows in the window: adding, editing, choosing.
-use crate::draw::{RED, dim, duration, strong_button, when};
+use crate::draw::{ORANGE, RED, dim, duration, strong_button, when};
 use crate::pages::{end, hit, label, tech};
+use crate::stickers::{Paper, Sheet};
 use crate::{App, Data};
 use battery_core::store::{Battery, Model, SIZES, Session, TECHS};
 use eframe::egui::{self, Align, ComboBox, DragValue, Grid, Layout, RichText, TextEdit, Ui, vec2};
@@ -33,6 +34,8 @@ pub enum Form {
     Edit(Box<Battery>),
     Types,
     Type(Box<Model>),
+    /// Make stickers.
+    Stickers(Sheet),
     /// Really take this charge out of the history?
     Remove(Box<Session>),
 }
@@ -73,6 +76,18 @@ impl Form {
             place: String::new(),
             note: String::new(),
         }))
+    }
+
+    /// Without a number: the next ones that are free.
+    pub fn stickers(d: &Data, number: Option<i64>) -> Form {
+        let next = d.batteries.iter().map(|b| b.no).max().unwrap_or(0) + 1;
+        Form::Stickers(Sheet {
+            first: number.unwrap_or(next),
+            count: if number.is_some() { 1 } else { 24 },
+            big: false,
+            paper: Paper::A4,
+            used: 0,
+        })
     }
 
     pub fn edit(b: &Battery) -> Form {
@@ -325,6 +340,50 @@ impl App {
                 let unused = self.data.sessions.iter().all(|s| s.battery.as_ref() != Some(&b.id));
                 foot(ui, Some("Save"), unused, &self.problem)
             }
+            Form::Stickers(s) => {
+                title(ui, "Stickers");
+                grid(ui, "stickers", |ui| {
+                    row(ui, "Numbers", |ui| {
+                        ui.horizontal(|ui| {
+                            ui.add(DragValue::new(&mut s.first).range(1..=9999).speed(0.1));
+                            s.count = s.count.min(10000 - s.first);
+                            ui.label(
+                                RichText::new(if s.count > 1 { format!("to {}", s.first + s.count - 1) } else { "only".into() })
+                                    .color(dim(ui)),
+                            );
+                        });
+                    });
+                    row(ui, "How many", |ui| drop(ui.add(DragValue::new(&mut s.count).range(1..=500).speed(0.2))));
+                    let (w, h) = s.size();
+                    row(ui, "Size", |ui| {
+                        ui.horizontal(|ui| {
+                            ui.selectable_value(&mut s.big, false, "small");
+                            ui.selectable_value(&mut s.big, true, "bigger");
+                            ui.label(RichText::new(format!("{w:.0} x {h:.0} mm")).color(dim(ui)));
+                        });
+                    });
+                    row(ui, "Paper", |ui| {
+                        ui.horizontal(|ui| {
+                            ui.selectable_value(&mut s.paper, Paper::A4, "A4");
+                            ui.selectable_value(&mut s.paper, Paper::Letter, "Letter");
+                        });
+                    });
+                    let (columns, rows) = s.grid();
+                    row(ui, "Rows used up", |ui| {
+                        ui.horizontal(|ui| {
+                            ui.add(DragValue::new(&mut s.used).range(0..=rows - 1).speed(0.1));
+                            ui.label(RichText::new(format!("of {rows}, with {columns} each")).color(dim(ui)));
+                        });
+                    });
+                });
+                let numbers = s.first..s.first + s.count;
+                let taken: Vec<String> = self.data.batteries.iter().filter(|b| numbers.contains(&b.no)).map(|b| b.no.to_string()).collect();
+                if !taken.is_empty() && s.count > 1 {
+                    ui.label(RichText::new(format!("Already in use: {}", taken.join(", "))).color(ORANGE));
+                }
+                ui.label(RichText::new("Print on sticker paper at 100 %, not \"fit to page\". The + points to the plus pole. Plastic labels last; paper needs clear tape over it. Keep both ends of the battery free.").color(dim(ui)));
+                foot(ui, Some("Make the sheet"), false, &self.problem)
+            }
             Form::Remove(s) => {
                 title(ui, "Remove this charge?");
                 let who =
@@ -376,6 +435,16 @@ impl App {
 
     fn save(&mut self, form: Form) -> Form {
         match form {
+            Form::Stickers(s) => match crate::stickers::open(&s) {
+                Ok(_) => {
+                    self.problem = None;
+                    Form::None
+                }
+                Err(e) => {
+                    self.problem = Some(e);
+                    Form::Stickers(s)
+                }
+            },
             Form::Remove(s) => {
                 if self.act(|x| x.remove_session(&s.id, true)).is_none() {
                     return Form::Remove(s);

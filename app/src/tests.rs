@@ -193,6 +193,11 @@ fn choosing_adding_and_mistakes() {
     w.click("Cancel");
     assert!(!w.sees("this number is taken"));
 
+    w.click("Stickers");
+    assert!(w.sees("to 37") && !w.sees("Already in use"));
+    w.shot("stickers");
+    w.click("Cancel");
+
     w.click("Types");
     w.click("+ New type");
     w.click("Save");
