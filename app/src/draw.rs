@@ -1,7 +1,7 @@
 //! Colors, batteries and curves.
 use battery_core::store::{Sample, Session};
 use eframe::egui::{self, Color32, CornerRadius, FontId, Pos2, Rect, RichText, Stroke, StrokeKind, Ui, Vec2, pos2, vec2};
-use egui_plot::{HoverPosition, Line, Plot, PlotPoints, Points};
+use egui_plot::{Line, Plot, PlotPoints, Points};
 
 pub const GREEN: Color32 = Color32::from_rgb(52, 178, 96);
 pub const BLUE: Color32 = Color32::from_rgb(64, 148, 232);
@@ -135,6 +135,8 @@ type One<'a> = (&'a str, &'a str, usize, Vec<(&'a str, &'a Vec<[f64; 2]>, Color3
 pub struct Curves {
     pub session: String,
     pub seen: f64,
+    started: f64,
+    modes: Vec<String>,
     volts: Vec<[f64; 2]>,
     amps: Vec<[f64; 2]>,
     charged: Vec<[f64; 2]>,
@@ -149,6 +151,8 @@ impl Curves {
         Curves {
             session: s.id.clone(),
             seen: s.seen,
+            started: s.started,
+            modes: some.iter().map(|x| x.mode.to_lowercase()).collect(),
             volts: line(|x| x.v),
             amps: line(|x| x.a),
             charged: line(|x| x.charged),
@@ -162,6 +166,10 @@ impl Curves {
             return;
         }
         let wide = ui.available_width() > 760.0;
+        // the moment under the mouse: the plot that has it tells the others, they show it in the next picture
+        let id = egui::Id::unique(("moment", &self.session));
+        let moment: Option<f64> = ui.data(|d| d.get_temp(id));
+        let hovered = std::cell::Cell::new(None);
         let plots: [One; 3] = [
             ("Voltage", "V", 3, vec![("", &self.volts, BLUE)]),
             ("Current", "A", 2, vec![("", &self.amps, BLUE)]),
@@ -174,16 +182,35 @@ impl Curves {
                     ui.label(RichText::new(*name).color(*color));
                 }
             });
-            plot(ui, (title, &self.session), unit, *digits, *unit != "V", hours).show(ui, |p| {
+            let shown = plot(ui, (title, &self.session), *unit != "V", hours).show(ui, |p| {
                 for (name, points, color) in lines {
                     p.line(Line::new(*name, PlotPoints::from((*points).clone())).color(*color).width(2.0));
                 }
             });
+            if let Some(at) = shown.response.hover_pos() {
+                hovered.set(Some(shown.transform.value_from_position(at).x));
+            }
+            if let Some(i) = moment.and_then(|x| nearest(&self.volts, x)) {
+                let values = lines
+                    .iter()
+                    .map(|(name, points, color)| (points[i], format!("{:.digits$} {unit} {name}", points[i][1]), *color))
+                    .collect::<Vec<_>>();
+                let hour = self.volts[i][0];
+                let when = format!("{}, {}\n{}", hours(hour), clock(self.started + hour * 3600.0), self.modes[i]);
+                probe(ui, &shown.transform, &values, &when);
+            }
         };
         if wide {
             ui.columns(3, |c| plots.iter().zip(c).for_each(|(p, ui)| one(ui, p)));
         } else {
             plots.iter().for_each(|p| one(ui, p));
+        }
+        if hovered.get() != moment {
+            ui.data_mut(|d| match hovered.get() {
+                Some(x) => drop(d.insert_temp(id, x)),
+                None => d.remove::<f64>(id),
+            });
+            ui.ctx().request_repaint();
         }
     }
 }
@@ -193,15 +220,44 @@ fn hours(x: f64) -> String {
     format!("{}:{:02} h", m / 60, m % 60)
 }
 
-fn plot<'a>(
-    ui: &Ui,
-    id: impl std::hash::Hash + std::fmt::Debug,
-    unit: &'a str,
-    digits: usize,
-    from_zero: bool,
-    x: impl Fn(f64) -> String + Clone + 'a,
-) -> Plot<'a> {
-    let label = x.clone();
+/// The point next to `x`; none if there are none.
+fn nearest(points: &[[f64; 2]], x: f64) -> Option<usize> {
+    let i = points.partition_point(|p| p[0] < x);
+    [i.checked_sub(1), Some(i)]
+        .into_iter()
+        .flatten()
+        .filter(|&i| i < points.len())
+        .min_by(|&a, &b| (points[a][0] - x).abs().total_cmp(&(points[b][0] - x).abs()))
+}
+
+/// A line at the moment under the mouse, a dot on every curve, and a box with the values. It stays inside the plot and
+/// goes to the side with more room, away from the points.
+fn probe(ui: &Ui, t: &egui_plot::PlotTransform, values: &[([f64; 2], String, Color32)], when: &str) {
+    let area = *t.frame();
+    let p = ui.painter().with_clip_rect(area);
+    let at: Vec<Pos2> = values.iter().map(|(v, _, _)| t.position_from_point(&(*v).into())).collect();
+    let Some(x) = at.first().map(|a| a.x) else { return };
+    p.vline(x, area.y_range(), Stroke::new(1.0, dim(ui)));
+    for (a, (_, _, color)) in at.iter().zip(values) {
+        p.circle_filled(*a, 4.0, *color);
+    }
+    let mut job = egui::text::LayoutJob::default();
+    for (_, text, color) in values {
+        job.append(&format!("{}\n", text.trim()), 0.0, egui::TextFormat::simple(FontId::proportional(15.0), *color));
+    }
+    job.append(when, 0.0, egui::TextFormat::simple(FontId::proportional(13.0), ui.visuals().text_color()));
+    let text = p.layout_job(job);
+    let size = text.size() + vec2(18.0, 12.0);
+    let left = if x > area.center().x { x - 12.0 - size.x } else { x + 12.0 };
+    // above or below, away from the points
+    let middle = at.iter().map(|a| a.y).sum::<f32>() / at.len() as f32;
+    let top = if middle > area.center().y { area.top() + 6.0 } else { area.bottom() - size.y - 6.0 };
+    let r = Rect::from_min_size(pos2(left.clamp(area.left(), (area.right() - size.x).max(area.left())), top), size);
+    p.rect(r, 8, ui.visuals().window_fill, Stroke::new(1.0, dim(ui).gamma_multiply(0.6)), StrokeKind::Inside);
+    p.galley(r.min + vec2(9.0, 6.0), text, ui.visuals().text_color());
+}
+
+fn plot<'a>(ui: &Ui, id: impl std::hash::Hash + std::fmt::Debug, from_zero: bool, x: impl Fn(f64) -> String + 'a) -> Plot<'a> {
     let p = Plot::new(ui.scope_id().with(id))
         .height(170.0)
         .allow_drag(false)
@@ -213,15 +269,12 @@ fn plot<'a>(
         .y_axis_min_width(46.0)
         .grid_color(ui.visuals().text_color().gamma_multiply(0.28))
         .grid_spacing(egui::Rangef::new(26.0, 200.0))
-        .show_x(true)
+        // `probe` does this better
+        .show_crosshair(false)
+        .show_x(false)
         .show_y(false)
-        .x_axis_formatter(move |m, _| x(m.value))
-        .label_formatter(move |at| match at {
-            HoverPosition::NearDataPoint { plot_name, position, .. } => {
-                Some(format!("{} {:.digits$} {unit}\n{}", plot_name, position.y, label(position.x)).trim_start().to_string())
-            }
-            _ => None,
-        });
+        .label_formatter(|_| None)
+        .x_axis_formatter(move |m, _| x(m.value));
     if from_zero { p.include_y(0.0) } else { p }
 }
 
@@ -231,11 +284,16 @@ pub fn life(ui: &mut Ui, id: &str, measured: &[(f64, f64)], rated: f64) {
     let day =
         |x: f64| chrono::DateTime::from_timestamp((x * 86400.0) as i64, 0).map(|d| d.format("%-d %b %Y").to_string()).unwrap_or_default();
     let grid = ui.visuals().text_color().gamma_multiply(0.35);
-    plot(ui, ("life", id), "mAh", 0, true, day).include_y(rated * 1.08).show(ui, |p| {
+    let all = points.clone();
+    let shown = plot(ui, ("life", id), true, day).include_y(rated * 1.08).show(ui, |p| {
         p.hline(egui_plot::HLine::new("on the label", rated).color(grid).style(egui_plot::LineStyle::dashed_dense()));
         p.line(Line::new("", PlotPoints::from(points.clone())).color(GREEN).width(2.0));
         p.points(Points::new("", PlotPoints::from(points)).color(GREEN).radius(4.0));
     });
+    if let Some(i) = shown.response.hover_pos().and_then(|at| nearest(&all, shown.transform.value_from_position(at).x)) {
+        let text = format!("{:.0} mAh, {:.0} %", all[i][1], (all[i][1] / rated * 100.0).floor());
+        probe(ui, &shown.transform, &[(all[i], text, GREEN)], &day(all[i][0]));
+    }
 }
 
 /// A QR code, always black on white.
@@ -251,5 +309,17 @@ pub fn qr(ui: &mut Ui, text: &str, size: f32) {
     let start: Pos2 = ((r.center() - Vec2::splat(dot * n as f32 / 2.0)).to_vec2() * scale).round().to_pos2() / scale;
     for (i, _) in code.to_colors().iter().enumerate().filter(|(_, c)| **c == qrcode::Color::Dark) {
         p.rect_filled(Rect::from_min_size(start + vec2((i % n) as f32, (i / n) as f32) * dot, Vec2::splat(dot)), 0, Color32::BLACK);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::nearest;
+
+    #[test]
+    fn nearest_point() {
+        let p = [[0.0, 1.0], [1.0, 1.0], [3.0, 1.0]];
+        assert_eq!([-5.0, 0.4, 0.6, 1.9, 2.1, 99.0].map(|x| nearest(&p, x)), [0, 0, 1, 1, 2, 2].map(Some));
+        assert_eq!(nearest(&[], 1.0), None);
     }
 }

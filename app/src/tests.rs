@@ -73,9 +73,17 @@ fn walk(name: &'static str, size: [f32; 2], theme: egui::Theme) {
     assert!(w.sees("Voltage, V") && w.sees("Cycle since"));
     assert_eq!(w.places(), before, "something moved when a battery was chosen");
     w.shot("curves");
+    let at = w.h.get_by_label("Voltage, V").rect().left_bottom() + egui::vec2(190.0, 80.0);
+    w.h.hover_at(at);
+    w.steps();
+    w.shot("hover");
     w.click("All about it");
     assert!(w.sees("Capacity over its life") && w.sees("brand new") && w.sees("discharged with 0.2") && w.sees("ADJ-DIS 450 mA"));
     w.shot("battery");
+    let at = w.h.get_by_label("Capacity over its life, mAh").rect().left_bottom() + egui::vec2(250.0, 80.0);
+    w.h.hover_at(at);
+    w.steps();
+    w.shot("hover-life");
     w.click("Edit");
     w.shot("edit");
     w.click("Cancel");
