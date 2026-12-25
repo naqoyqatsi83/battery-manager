@@ -55,13 +55,21 @@ jobs:
           & $iscc "/DVersion=$env:VERSION" setup\windows\installer.iss
           if ($LASTEXITCODE) { throw "iscc failed" }
       - name: Install, record, install again, uninstall
+        timeout-minutes: 8
         shell: pwsh
         run: |
           $setup = "dist\battery-manager-$env:VERSION-setup.exe"
           $app = "$env:LOCALAPPDATA\Programs\Battery manager"
           $key = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run"
+          # not -Wait: that also waits for the recorder, which the installer has started and which never ends
+          function Run($file, $arguments) {
+            $p = Start-Process $file -ArgumentList $arguments -PassThru
+            $null = $p.Handle   # or the exit code is lost
+            if (-not $p.WaitForExit(120000)) { throw "$file hangs" }
+            return $p
+          }
           foreach ($round in 1, 2) {
-            $p = Start-Process $setup -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /TASKS=login" -Wait -PassThru
+            $p = Run $setup "/VERYSILENT /SUPPRESSMSGBOXES /TASKS=login"
             if ($p.ExitCode) { throw "setup failed in round ${round}: $($p.ExitCode)" }
             Start-Sleep 6
             $run = (Get-ItemProperty $key).BatteryManagerRecorder
@@ -76,7 +84,7 @@ jobs:
           $live = Get-ChildItem -Recurse "$env:APPDATA\battery-manager" -Filter live.json
           if (((Get-Date) - $live.LastWriteTime).TotalSeconds -gt 5) { throw "the recorder is not alive" }
           Write-Output "$($live.FullName): $(Get-Content $live.FullName)"
-          Start-Process "$app\unins000.exe" -ArgumentList "/VERYSILENT" -Wait
+          $null = Run "$app\unins000.exe" "/VERYSILENT"
           Start-Sleep 5
           if (Test-Path "$app\battery-manager.exe") { throw "still installed" }
           if ((Get-ItemProperty $key).BatteryManagerRecorder) { throw "still starts at login" }
