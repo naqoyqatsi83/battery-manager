@@ -1,0 +1,409 @@
+//! The windows in the window: adding, editing, choosing.
+use crate::draw::{RED, dim, strong_button};
+use crate::pages::{hit, label, tech};
+use crate::{App, Data};
+use battery_core::store::{Battery, Model, SIZES, TECHS};
+use eframe::egui::{self, Align, ComboBox, DragValue, Grid, Layout, RichText, TextEdit, Ui, vec2};
+
+const VENDORS: [&str; 13] = [
+    "Ansmann",
+    "Camelion",
+    "Duracell",
+    "Energizer",
+    "Eneloop",
+    "Fujitsu",
+    "GP",
+    "IKEA",
+    "Panasonic",
+    "Sanyo",
+    "Sony",
+    "Varta",
+    "Voltcraft",
+];
+
+pub enum Form {
+    None,
+    /// Which battery is in this slot?
+    Pick {
+        session: String,
+        slot: String,
+        find: String,
+    },
+    Add(Box<Add>),
+    Edit(Box<Battery>),
+    Types,
+    Type(Box<Model>),
+}
+
+pub struct Add {
+    /// Straight from a slot: exactly one, and it gets this session.
+    session: Option<(String, String)>,
+    /// Id of the type; empty: a new one.
+    model: String,
+    new: Model,
+    count: i64,
+    first: i64,
+    fresh: bool,
+    bought: String,
+    note: String,
+}
+
+fn blank() -> Model {
+    Model { id: String::new(), vendor: String::new(), name: String::new(), size: "AA".into(), tech: "NiMH".into(), rated: 2000 }
+}
+
+impl Form {
+    pub fn add(d: &Data, session: Option<(String, String)>) -> Form {
+        let block = session.as_ref().is_some_and(|(_, slot)| slot.as_str() >= "A");
+        // most likely the same type as the last battery
+        let last = d.batteries.iter().filter(|b| (b.model.size == "9V") == block || session.is_none()).max_by_key(|b| b.no);
+        let first = d.batteries.iter().map(|b| b.no).max().unwrap_or(0) + 1;
+        let new = Model { size: if block { "9V" } else { "AA" }.into(), rated: if block { 200 } else { 2000 }, ..blank() };
+        Form::Add(Box::new(Add {
+            session,
+            model: last.map(|b| b.model.id.clone()).unwrap_or_default(),
+            new,
+            count: 1,
+            first,
+            fresh: false,
+            bought: String::new(),
+            note: String::new(),
+        }))
+    }
+
+    pub fn edit(b: &Battery) -> Form {
+        Form::Edit(Box::new(b.clone()))
+    }
+}
+
+fn long(m: &Model) -> String {
+    format!("{} {}, {}, {} mAh, {}", m.vendor, m.name, m.size, m.rated, tech(&m.tech))
+}
+
+fn row(ui: &mut Ui, name: &str, add: impl FnOnce(&mut Ui)) {
+    ui.label(RichText::new(name).color(dim(ui)));
+    add(ui);
+    ui.end_row();
+}
+
+fn grid(ui: &mut Ui, id: &str, add: impl FnOnce(&mut Ui)) {
+    Grid::new(id).num_columns(2).spacing(vec2(16.0, 10.0)).min_col_width(110.0).show(ui, add);
+}
+
+fn line(ui: &mut Ui, text: &mut String, hint: &str) {
+    ui.add(TextEdit::singleline(text).hint_text(hint).desired_width(280.0).margin(vec2(10.0, 6.0)).char_limit(80));
+}
+
+fn model_fields(ui: &mut Ui, m: &mut Model) {
+    row(ui, "Vendor", |ui| {
+        ui.vertical(|ui| {
+            line(ui, &mut m.vendor, "e.g. Varta");
+            let typed = m.vendor.trim().to_lowercase();
+            let fit: Vec<&str> = VENDORS
+                .into_iter()
+                .filter(|v| !typed.is_empty() && v.to_lowercase().starts_with(&typed) && *v != m.vendor)
+                .take(3)
+                .collect();
+            if !fit.is_empty() {
+                ui.horizontal(|ui| {
+                    for v in fit {
+                        if ui.small_button(v).clicked() {
+                            m.vendor = v.into();
+                        }
+                    }
+                });
+            }
+        });
+    });
+    row(ui, "Name", |ui| line(ui, &mut m.name, "as printed on it, or empty"));
+    row(ui, "Size", |ui| {
+        ui.horizontal(|ui| {
+            for s in SIZES {
+                ui.selectable_value(&mut m.size, s.to_string(), s);
+            }
+        });
+    });
+    row(ui, "Capacity", |ui| drop(ui.add(DragValue::new(&mut m.rated).range(1..=20000).suffix(" mAh").speed(10))));
+    row(ui, "Technology", |ui| {
+        ui.vertical(|ui| {
+            ComboBox::from_id_salt("tech").width(280.0).selected_text(tech(&m.tech)).show_ui(ui, |ui| {
+                for t in TECHS {
+                    ui.selectable_value(&mut m.tech, t.to_string(), tech(t));
+                }
+            });
+            if m.tech == "Li-ion" {
+                ui.set_max_width(290.0);
+                ui.label(RichText::new("Li-ion batteries must never go into this charger! You can keep them in the list, then you are warned when one is in a slot.").small().strong().color(RED));
+            }
+        });
+    });
+}
+
+fn condition(ui: &mut Ui, fresh: &mut bool) {
+    ui.horizontal(|ui| {
+        ui.selectable_value(fresh, false, "used before");
+        ui.selectable_value(fresh, true, "brand new");
+    });
+}
+
+enum Act {
+    Stay,
+    Close,
+    Save,
+    Delete,
+    Open(Form),
+}
+
+/// The buttons at the bottom.
+fn foot(ui: &mut Ui, save: Option<&str>, delete: bool, problem: &Option<String>) -> Act {
+    let mut act = Act::Stay;
+    if let Some(p) = problem {
+        ui.label(RichText::new(p).color(RED));
+    }
+    ui.add_space(4.0);
+    ui.horizontal(|ui| {
+        if delete && ui.button(RichText::new("Delete").color(RED)).clicked() {
+            act = Act::Delete;
+        }
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            if let Some(s) = save
+                && ui.add(strong_button(s)).clicked()
+            {
+                act = Act::Save;
+            }
+            if ui.button(if save.is_some() { "Cancel" } else { "Close" }).clicked() {
+                act = Act::Close;
+            }
+        });
+    });
+    act
+}
+
+impl App {
+    pub fn forms(&mut self, ui: &mut Ui) {
+        let mut form = std::mem::replace(&mut self.form, Form::None);
+        if matches!(form, Form::None) {
+            return;
+        }
+        let shown = egui::Modal::new(egui::Id::unique("form"))
+            .frame(egui::Frame::popup(ui.style()).corner_radius(14).inner_margin(22))
+            .show(ui.ctx(), |ui| {
+                ui.set_width(430.0);
+                self.form(ui, &mut form)
+            });
+        let closed = shown.should_close();
+        let mut act = shown.inner;
+        if closed && matches!(act, Act::Stay) {
+            act = Act::Close;
+        }
+        self.form = match act {
+            Act::Stay => form,
+            Act::Open(f) => {
+                self.problem = None;
+                f
+            }
+            Act::Close => {
+                self.problem = None;
+                // types are reached from their list
+                if matches!(form, Form::Type(_)) { Form::Types } else { Form::None }
+            }
+            Act::Save => self.save(form),
+            Act::Delete => self.delete(form),
+        };
+    }
+
+    fn form(&mut self, ui: &mut Ui, form: &mut Form) -> Act {
+        let title = |ui: &mut Ui, t: &str| {
+            ui.label(RichText::new(t).size(20.0).strong());
+            ui.add_space(4.0);
+        };
+        match form {
+            Form::None => Act::Close,
+            Form::Pick { session, slot, find } => {
+                title(ui, &format!("Which battery is in slot {slot}?"));
+                let field =
+                    ui.add(TextEdit::singleline(find).hint_text("Number or name").desired_width(f32::INFINITY).margin(vec2(10.0, 6.0)));
+                if ui.memory(|m| m.focused().is_none()) {
+                    field.request_focus();
+                }
+                let block = slot.as_str() >= "A";
+                let mut fit: Vec<&Battery> =
+                    self.data.batteries.iter().filter(|b| !b.retired && (b.model.size == "9V") == block && hit(b, find)).collect();
+                // the exact number first
+                fit.sort_by_key(|b| b.no.to_string() != find.trim());
+                let enter = ui.input(|i| i.key_pressed(egui::Key::Enter)).then(|| fit.first().map(|b| b.id.clone())).flatten();
+                let mut chosen = enter.map(Some);
+                egui::ScrollArea::vertical().max_height(300.0).show(ui, |ui| {
+                    for b in &fit {
+                        let text = format!("{}   {}, {}, {} mAh", b.no, label(b), b.model.size, b.model.rated);
+                        if ui.add_sized([ui.available_width(), 34.0], egui::Button::new(text).right_text("")).clicked() {
+                            chosen = Some(Some(b.id.clone()));
+                        }
+                    }
+                    if fit.is_empty() {
+                        ui.label(RichText::new("Nothing found.").color(dim(ui)));
+                    }
+                });
+                let mut act = Act::Stay;
+                ui.horizontal(|ui| {
+                    if ui.add(strong_button("+ New battery")).clicked() {
+                        act = Act::Open(Form::add(&self.data, Some((session.clone(), slot.clone()))));
+                    }
+                    if ui.button("Unknown").clicked() {
+                        chosen = Some(None);
+                    }
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if ui.button("Cancel").clicked() {
+                            act = Act::Close;
+                        }
+                    });
+                });
+                if let Some(b) = chosen {
+                    let id = session.clone();
+                    self.act(|s| s.assign(&id, b.as_deref()));
+                    return Act::Close;
+                }
+                act
+            }
+            Form::Add(a) => {
+                title(ui, &a.session.as_ref().map_or("Add batteries".into(), |(_, slot)| format!("New battery in slot {slot}")));
+                grid(ui, "add", |ui| {
+                    row(ui, "Type", |ui| {
+                        let now = self.data.models.iter().find(|m| m.id == a.model).map_or("a new type".into(), long);
+                        ComboBox::from_id_salt("model").width(280.0).truncate().selected_text(now).show_ui(ui, |ui| {
+                            for m in &self.data.models {
+                                ui.selectable_value(&mut a.model, m.id.clone(), long(m));
+                            }
+                            ui.selectable_value(&mut a.model, String::new(), "+ a new type");
+                        });
+                    });
+                    if self.data.models.iter().all(|m| m.id != a.model) {
+                        model_fields(ui, &mut a.new);
+                    }
+                    if a.session.is_none() {
+                        row(ui, "How many", |ui| drop(ui.add(DragValue::new(&mut a.count).range(1..=100).speed(0.1))));
+                    }
+                    row(ui, if a.session.is_none() && a.count > 1 { "First number" } else { "Number" }, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.add(DragValue::new(&mut a.first).range(1..=9999).speed(0.1));
+                            let text = if a.count > 1 {
+                                format!("to {}, on the stickers", a.first + a.count - 1)
+                            } else {
+                                "on its sticker".into()
+                            };
+                            ui.label(RichText::new(text).color(dim(ui)));
+                        });
+                    });
+                    row(ui, "Condition", |ui| condition(ui, &mut a.fresh));
+                    row(ui, "Bought", |ui| line(ui, &mut a.bought, "2026 or 2026-12, or empty"));
+                    row(ui, "Note", |ui| line(ui, &mut a.note, ""));
+                });
+                foot(ui, Some("Add"), false, &self.problem)
+            }
+            Form::Edit(b) => {
+                title(ui, &format!("Battery {}", self.data.battery(Some(&b.id)).map_or(b.no, |b| b.no)));
+                grid(ui, "edit", |ui| {
+                    row(ui, "Type", |ui| {
+                        ComboBox::from_id_salt("model").width(280.0).truncate().selected_text(long(&b.model)).show_ui(ui, |ui| {
+                            for m in &self.data.models {
+                                ui.selectable_value(&mut b.model, m.clone(), long(m));
+                            }
+                        });
+                    });
+                    row(ui, "Number", |ui| drop(ui.add(DragValue::new(&mut b.no).range(1..=9999).speed(0.1))));
+                    row(ui, "When added", |ui| condition(ui, &mut b.fresh));
+                    row(ui, "Bought", |ui| line(ui, &mut b.bought, "2026 or 2026-12, or empty"));
+                    row(ui, "Note", |ui| line(ui, &mut b.note, ""));
+                    row(ui, "", |ui| drop(ui.checkbox(&mut b.retired, "Retired: worn out or gone, its history stays")));
+                });
+                let unused = self.data.sessions.iter().all(|s| s.battery.as_ref() != Some(&b.id));
+                foot(ui, Some("Save"), unused, &self.problem)
+            }
+            Form::Types => {
+                title(ui, "Types");
+                ui.label(RichText::new("A type is described once. All batteries of it share the description.").color(dim(ui)));
+                let mut act = Act::Stay;
+                egui::ScrollArea::vertical().max_height(340.0).show(ui, |ui| {
+                    for m in &self.data.models {
+                        if ui.add_sized([ui.available_width(), 34.0], egui::Button::new(long(m)).truncate().right_text("")).clicked() {
+                            act = Act::Open(Form::Type(Box::new(m.clone())));
+                        }
+                    }
+                });
+                if ui.add(strong_button("+ New type")).clicked() {
+                    act = Act::Open(Form::Type(Box::new(blank())));
+                }
+                match (act, foot(ui, None, false, &self.problem)) {
+                    (Act::Stay, a) | (a, _) => a,
+                }
+            }
+            Form::Type(m) => {
+                title(ui, if m.id.is_empty() { "New type" } else { "Type" });
+                let n = self.data.batteries.iter().filter(|b| b.model.id == m.id).count();
+                grid(ui, "type", |ui| model_fields(ui, m));
+                if n > 0 {
+                    ui.label(
+                        RichText::new(format!(
+                            "Changes count for {}.",
+                            if n == 1 { "the one battery of this type".into() } else { format!("all {n} batteries of this type") }
+                        ))
+                        .color(dim(ui)),
+                    );
+                }
+                foot(ui, Some("Save"), n == 0 && !m.id.is_empty(), &self.problem)
+            }
+        }
+    }
+
+    fn save(&mut self, form: Form) -> Form {
+        match form {
+            Form::Add(a) => {
+                let done = self.act(|s| {
+                    let model = if a.model.is_empty() { s.save_model(&a.new)? } else { a.model.clone() };
+                    let count = if a.session.is_some() { 1 } else { a.count };
+                    let new = s.add(&model, count, a.first, a.fresh, a.bought.trim(), a.note.trim())?;
+                    if let (Some((session, _)), Some(b)) = (&a.session, new.first()) {
+                        s.assign(session, Some(&b.id))?;
+                    }
+                    Ok(())
+                });
+                if done.is_some() { Form::None } else { Form::Add(a) }
+            }
+            Form::Edit(b) => {
+                if self.act(|s| s.save_battery(&b)).is_some() {
+                    Form::None
+                } else {
+                    Form::Edit(b)
+                }
+            }
+            Form::Type(m) => {
+                if self.act(|s| s.save_model(&m)).is_some() {
+                    Form::Types
+                } else {
+                    Form::Type(m)
+                }
+            }
+            f => f,
+        }
+    }
+
+    fn delete(&mut self, form: Form) -> Form {
+        match form {
+            Form::Edit(b) => {
+                if self.act(|s| s.delete_battery(&b.id)).is_none() {
+                    return Form::Edit(b);
+                }
+                self.battery = None;
+                Form::None
+            }
+            Form::Type(m) => {
+                if self.act(|s| s.delete_model(&m.id)).is_some() {
+                    Form::Types
+                } else {
+                    Form::Type(m)
+                }
+            }
+            f => f,
+        }
+    }
+}

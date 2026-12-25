@@ -1,1 +1,183 @@
-fn main() {}
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+//! The window. `battery-manager --demo` shows it with a pretend charger.
+mod demo;
+mod draw;
+mod forms;
+mod pages;
+#[cfg(test)]
+mod tests;
+mod work;
+
+use battery_core::store::{Battery, Model, Session};
+use eframe::egui;
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::Arc;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Page {
+    Charger,
+    Batteries,
+    History,
+    Settings,
+}
+
+/// What the lists show, read again only when something has changed.
+#[derive(Default)]
+pub struct Data {
+    version: u64,
+    models: Vec<Model>,
+    batteries: Vec<Battery>,
+    by_id: HashMap<String, usize>,
+    capacities: HashMap<String, f64>,
+    sessions: Vec<Session>,
+    conflicts: Vec<(Battery, Battery)>,
+    scan: Option<(i64, f64, String, String)>,
+    folder: String,
+}
+
+impl Data {
+    pub fn battery(&self, id: Option<&str>) -> Option<&Battery> {
+        self.batteries.get(*self.by_id.get(id?)?)
+    }
+}
+
+pub struct App {
+    shared: Arc<work::Shared>,
+    data: Data,
+    page: Page,
+    /// The battery whose life is shown, instead of the list.
+    battery: Option<String>,
+    /// The charge whose curves are shown.
+    session: Option<String>,
+    curves: Option<draw::Curves>,
+    find: String,
+    form: forms::Form,
+    /// The last thing that didn't work.
+    problem: Option<String>,
+}
+
+impl App {
+    pub fn new(shared: Arc<work::Shared>) -> App {
+        App {
+            shared,
+            data: Data::default(),
+            page: Page::Charger,
+            battery: None,
+            session: None,
+            curves: None,
+            find: String::new(),
+            form: forms::Form::None,
+            problem: None,
+        }
+    }
+
+    fn read(&mut self) {
+        let version = self.shared.version();
+        if self.data.version == version {
+            return;
+        }
+        let s = self.shared.store();
+        let all = || -> battery_core::store::Result<Data> {
+            let batteries = s.batteries()?;
+            Ok(Data {
+                version,
+                by_id: batteries.iter().enumerate().map(|(i, b)| (b.id.clone(), i)).collect(),
+                batteries,
+                models: s.models()?,
+                capacities: s.capacities()?,
+                sessions: s.sessions(None)?,
+                conflicts: s.conflicts()?,
+                scan: s.open_scan()?,
+                folder: s.setting("folder")?.unwrap_or_default(),
+            })
+        };
+        match all() {
+            Ok(d) => self.data = d,
+            Err(e) => {
+                self.problem = Some(format!("The history can't be read: {e}"));
+                self.data.version = version;
+            }
+        }
+    }
+
+    /// Does something with the store and shows what went wrong.
+    fn act<T>(&mut self, f: impl FnOnce(&mut battery_core::store::Store) -> battery_core::store::Result<T>) -> Option<T> {
+        let r = f(&mut self.shared.store());
+        self.shared.touch();
+        match r {
+            Ok(x) => {
+                self.problem = None;
+                Some(x)
+            }
+            Err(e) => {
+                self.problem = Some(e.to_string());
+                None
+            }
+        }
+    }
+
+    fn go(&mut self, page: Page) {
+        (self.page, self.battery, self.session) = (page, None, None);
+    }
+
+    pub fn ui(&mut self, ui: &mut egui::Ui) {
+        self.read();
+        egui::Panel::top("top")
+            .show_separator_line(false)
+            .frame(egui::Frame::new().fill(ui.visuals().panel_fill).inner_margin(egui::Margin::symmetric(20, 12)))
+            .show(ui, |ui| self.top(ui));
+        egui::CentralPanel::default()
+            .frame(egui::Frame::new().fill(ui.visuals().panel_fill).inner_margin(egui::Margin { left: 20, right: 8, top: 14, bottom: 0 }))
+            .show(ui, |ui| {
+                egui::ScrollArea::vertical().id_salt((self.page as u8, self.battery.is_some())).auto_shrink([false, false]).show(
+                    ui,
+                    |ui| {
+                        egui::Frame::new().inner_margin(egui::Margin { left: 0, right: 12, top: 0, bottom: 20 }).show(ui, |ui| {
+                            self.notes(ui);
+                            match (self.page, self.battery.clone()) {
+                                (_, Some(id)) => self.one_battery(ui, &id),
+                                (Page::Charger, _) => self.charger(ui),
+                                (Page::Batteries, _) => self.batteries(ui),
+                                (Page::History, _) => self.history(ui),
+                                (Page::Settings, _) => self.settings(ui),
+                            }
+                        });
+                    },
+                );
+            });
+        self.forms(ui);
+    }
+}
+
+impl eframe::App for App {
+    fn ui(&mut self, ui: &mut egui::Ui, _: &mut eframe::Frame) {
+        App::ui(self, ui);
+    }
+}
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let demo = std::env::args().any(|a| a == "--demo");
+    let dir: Option<PathBuf> = if demo {
+        None
+    } else {
+        Some(directories::ProjectDirs::from("", "", "battery-manager").ok_or("no home folder")?.data_dir().into())
+    };
+    let options = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default()
+            .with_title("Battery manager")
+            .with_app_id("battery-manager")
+            .with_inner_size([1100.0, 780.0])
+            .with_min_inner_size([800.0, 520.0]),
+        ..Default::default()
+    };
+    eframe::run_native(
+        "battery-manager",
+        options,
+        Box::new(move |cc| {
+            draw::style(&cc.egui_ctx);
+            Ok(Box::new(App::new(work::start(dir, cc.egui_ctx.clone()).map_err(|e| e as Box<dyn std::error::Error + Send + Sync>)?)))
+        }),
+    )?;
+    Ok(())
+}

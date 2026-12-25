@@ -13,6 +13,8 @@ snow = "0.10"
 data-encoding = "2.11"
 rusqlite = { version = "0.44", features = ["bundled"] }
 serde_json = "1"
+# without libudev: nothing to install on Linux
+serialport = { version = "4.10", default-features = false }
 sha2 = "0.10"
 
 [dev-dependencies]

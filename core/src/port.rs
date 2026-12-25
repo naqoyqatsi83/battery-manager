@@ -1,0 +1,80 @@
+//! The charger's USB cable: a serial port by a Silicon Labs CP2104. Only listens, never writes.
+use crate::charger::{Splitter, State};
+use serialport::{SerialPort, SerialPortType};
+use std::io::Read;
+use std::time::Duration;
+
+const VENDOR: u16 = 0x10c4;
+const PRODUCT: u16 = 0xea60;
+
+/// Ports that could be the charger. Other devices use the same chip, only the packets tell.
+fn candidates() -> Vec<String> {
+    let mut all: Vec<String> = serialport::available_ports()
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|p| matches!(&p.port_type, SerialPortType::UsbPort(u) if u.vid == VENDOR && u.pid == PRODUCT))
+        .map(|p| p.port_name)
+        // on a Mac every port has two names
+        .filter(|n| !n.starts_with("/dev/tty."))
+        .collect();
+    all.sort();
+    all
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Cable {
+    /// No such device on the USB.
+    None,
+    /// It is there, but the system doesn't let us read it.
+    Refused(String),
+    Connected,
+}
+
+pub struct Port {
+    open: Vec<(String, Box<dyn SerialPort>, Splitter)>,
+    pub cable: Cable,
+}
+
+impl Default for Port {
+    fn default() -> Self {
+        Port { open: Vec::new(), cable: Cable::None }
+    }
+}
+
+impl Port {
+    /// Waits up to half a second for packets. Call it again and again: it also finds a cable that is plugged in later.
+    pub fn listen(&mut self) -> Vec<State> {
+        if self.open.is_empty() {
+            self.connect();
+            if self.open.is_empty() {
+                std::thread::sleep(Duration::from_millis(500));
+                return Vec::new();
+            }
+        }
+        let mut out = Vec::new();
+        let mut buf = [0u8; 1024];
+        self.open.retain_mut(|(_, port, cut)| match port.read(&mut buf) {
+            Ok(0) => false,
+            Ok(n) => {
+                out.extend(cut.feed(&buf[..n]));
+                true
+            }
+            Err(e) => matches!(e.kind(), std::io::ErrorKind::TimedOut | std::io::ErrorKind::Interrupted),
+        });
+        out
+    }
+
+    fn connect(&mut self) {
+        self.cable = Cable::None;
+        for name in candidates() {
+            match serialport::new(&name, 19200).timeout(Duration::from_millis(500)).open() {
+                Ok(p) => {
+                    self.open.push((name, p, Splitter::default()));
+                    self.cable = Cable::Connected;
+                }
+                Err(e) if self.cable == Cable::None => self.cable = Cable::Refused(format!("{name}: {}", e.description)),
+                Err(_) => {}
+            }
+        }
+    }
+}

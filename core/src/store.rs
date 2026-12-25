@@ -181,6 +181,7 @@ impl Store {
     }
 
     fn with(db: Connection) -> Result<Store> {
+        db.busy_timeout(std::time::Duration::from_secs(10))?;
         db.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;")?;
         db.execute_batch(SCHEMA)?;
         let device: Option<String> = db.query_row("SELECT value FROM setting WHERE name='device'", [], |r| r.get(0)).optional()?;
@@ -218,9 +219,16 @@ impl Store {
 
     /// All or nothing.
     fn together<T>(&mut self, f: impl FnOnce(&mut Store) -> Result<T>) -> Result<T> {
-        self.db.execute_batch("SAVEPOINT together")?;
+        // the outermost one takes the right to write at once: two connections that both start by reading would block each other
+        let outer = self.db.is_autocommit();
+        self.db.execute_batch(if outer { "BEGIN IMMEDIATE" } else { "SAVEPOINT together" })?;
         let r = f(self);
-        self.db.execute_batch(if r.is_ok() { "RELEASE together" } else { "ROLLBACK TO together; RELEASE together" })?;
+        self.db.execute_batch(match (r.is_ok(), outer) {
+            (true, true) => "COMMIT",
+            (false, true) => "ROLLBACK",
+            (true, false) => "RELEASE together",
+            (false, false) => "ROLLBACK TO together; RELEASE together",
+        })?;
         r
     }
 
@@ -281,13 +289,19 @@ impl Store {
         self.together(|s| {
             let good = events.iter().map(|e| s.apply(device, e)).collect::<Result<Vec<_>>>()?.into_iter().filter(|g| *g).count();
             s.db.execute("INSERT INTO other_file VALUES(?1, ?2) ON CONFLICT DO UPDATE SET until=?2", params![file, until as i64])?;
-            for cur in s.open.values_mut() {
-                let sql = "SELECT value FROM fact WHERE kind='session' AND id=? AND field='battery'";
-                let b: Option<String> = s.db.query_row(sql, [&cur.id], |r| r.get(0)).optional()?;
-                cur.battery = b.and_then(|b| serde_json::from_str(&b).ok());
-            }
+            s.refresh()?;
             Ok((good, events.len() - good))
         })
+    }
+
+    /// After another connection to the same database has changed something, such as the exchange of the diaries.
+    pub fn refresh(&mut self) -> Result<()> {
+        let sql = "SELECT value FROM fact WHERE kind='session' AND id=? AND field='battery'";
+        for cur in self.open.values_mut() {
+            let b: Option<String> = self.db.query_row(sql, [&cur.id], |r| r.get(0)).optional()?;
+            cur.battery = b.and_then(|b| serde_json::from_str(&b).ok());
+        }
+        Ok(())
     }
 
     /// Order and repetition make no difference.
@@ -565,6 +579,11 @@ impl Store {
     /// What is in the slots of this computer's charger.
     pub fn open_sessions(&self) -> &BTreeMap<String, Session> {
         &self.open
+    }
+
+    /// The last time the charger was heard on this computer.
+    pub fn last_heard(&self) -> Result<Option<f64>> {
+        Ok(self.db.query_row("SELECT max(seen) FROM session WHERE device=?", [&self.device], |r| r.get(0))?)
     }
 
     /// "Is it still battery ...?"
