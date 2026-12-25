@@ -1,0 +1,248 @@
+//! Batteries, sessions and scans, on one computer. Most cases happened like this on the first real days.
+use battery_core::charger::{parse, pretend::Values, pretend::packet};
+use battery_core::store::{Battery, Model, Store, warning};
+
+struct Charger {
+    s: Store,
+    t: f64,
+}
+
+fn charging(slot: &'static str) -> Values {
+    (slot, true, "Charge", "Charging", 0, 1.3, 0.5, 0.0, 0.0)
+}
+
+impl Charger {
+    fn new() -> Charger {
+        Charger { s: Store::in_memory().unwrap(), t: 1000.0 }
+    }
+    fn say(&mut self, seconds: usize, slots: &[Values]) {
+        for _ in 0..seconds {
+            self.s.packet(self.t, &parse(&packet(slots)).unwrap()).unwrap();
+            self.t += 1.0;
+        }
+    }
+    fn batteries(&mut self, n: i64) -> Vec<Battery> {
+        let m = self.s.save_model(&model("AA", "NiMH", 2000)).unwrap();
+        self.s.add(&m, n, 1, "", "").unwrap()
+    }
+    /// slot -> number
+    fn there(&self) -> Vec<(String, Option<i64>)> {
+        let all = self.s.batteries().unwrap();
+        let no = |id: &str| all.iter().find(|b| b.id == id).unwrap().no;
+        self.s.open_sessions().values().map(|s| (s.slot.clone(), s.battery.as_deref().map(no))).collect()
+    }
+    fn guess(&self, slot: &str) -> Option<i64> {
+        let id = self.s.guess(slot)?;
+        Some(self.s.batteries().unwrap().iter().find(|b| b.id == id).unwrap().no)
+    }
+}
+
+fn model(size: &str, tech: &str, rated: i64) -> Model {
+    Model { id: String::new(), vendor: "Acme".into(), name: "Ready".into(), size: size.into(), tech: tech.into(), rated }
+}
+
+fn slots(x: &[(&str, Option<i64>)]) -> Vec<(String, Option<i64>)> {
+    x.iter().map(|(s, n)| (s.to_string(), *n)).collect()
+}
+
+#[test]
+fn in_full_and_out() {
+    let mut c = Charger::new();
+    // for half a minute the charger says that nothing is running yet
+    c.say(30, &[("1", false, "Charge", "Charging", 0, 1.163, 0.5, 0.0, 0.0)]);
+    c.say(30, &[("1", true, "Charge", "Charging", 56, 1.466, 0.512, 1418.69, 0.0)]);
+    c.say(60, &[("1", false, "Charge", "Ready", 56, 1.443, 0.0, 1427.23, 0.0)]);
+    let s = c.s.sessions(None).unwrap();
+    assert_eq!((s.len(), &*s[0].mode, s[0].ended, s[0].charged, s[0].started), (1, "Ready", None, 1427.23, 1000.0));
+    c.say(3, &[]);
+    assert_eq!(c.s.sessions(None).unwrap()[0].ended, Some(1119.0));
+}
+
+#[test]
+fn next_battery_in_the_slot_of_a_full_one() {
+    let mut c = Charger::new();
+    c.say(3, &[("1", false, "Charge", "Ready", 56, 1.443, 0.0, 1427.23, 0.0)]);
+    c.say(3, &[charging("1")]);
+    assert_eq!(c.s.sessions(None).unwrap().iter().map(|s| &*s.mode).collect::<Vec<_>>(), ["Charging", "Ready"]);
+}
+
+#[test]
+fn capacity_is_the_last_full_discharge() {
+    let mut c = Charger::new();
+    for (d, before) in [(1500.0, None), (1650.0, Some(1500.0))] {
+        c.say(20, &[("2", true, "Alive", "Charging", 100, 1.4, 0.5, 1900.0, 0.0)]);
+        assert_eq!(c.s.sessions(None).unwrap()[0].capacity, before);
+        c.say(20, &[("2", true, "Alive", "Discharging", 200, 1.1, 0.5, 1900.0, d)]);
+    }
+    c.say(20, &[("2", true, "Alive", "Charging", 300, 1.4, 0.5, 10.0, 0.0)]);
+    assert_eq!(c.s.sessions(None).unwrap()[0].capacity, Some(1650.0));
+}
+
+#[test]
+fn plain_discharge_and_pulling_it_out_measure_nothing() {
+    let mut c = Charger::new();
+    let row = |slot, program| (slot, true, program, "Discharging", 10, 1.1, 0.5, 0.0, 400.0);
+    c.say(20, &[row("1", "Discharge"), row("2", "Cycle"), row("3", "Check")]);
+    c.say(5, &[("1", false, "Discharge", "Ready", 11, 1.0, 0.0, 0.0, 420.0), ("3", true, "Check", "Charging", 11, 1.1, 0.5, 1.0, 420.0)]);
+    assert!(c.s.sessions(None).unwrap().iter().all(|s| s.capacity.is_none()));
+}
+
+#[test]
+fn same_battery_after_a_pause_and_another_one() {
+    let mut c = Charger::new();
+    for (minutes, sessions) in [(30, 1), (35, 1), (2, 2)] {
+        c.say(5, &[("1", true, "Charge", "Charging", minutes, 1.4, 0.5, 200.0, 0.0)]);
+        assert_eq!(c.s.sessions(None).unwrap().len(), sessions);
+        c.t += 300.0;
+    }
+}
+
+#[test]
+fn refused() {
+    let mut c = Charger::new();
+    c.say(5, &[charging("1")]);
+    c.say(1, &[("1", false, "Error", "Error", 0, 1.5, 0.0, 0.0, 0.0)]);
+    assert!(c.s.sessions(None).unwrap()[0].error);
+}
+
+#[test]
+fn scan_fills_the_slots_in_order() {
+    let mut c = Charger::new();
+    let b = c.batteries(5);
+    c.say(3, &[charging("1"), charging("3"), charging("4")]);
+    c.s.scan(11, c.t, &[5, 2, 3]).unwrap();
+    assert_eq!(c.there(), slots(&[("1", Some(5)), ("3", Some(2)), ("4", Some(3))]));
+    // corrected by hand; the phone sends the old scan again: nothing happens
+    let one = c.s.open_sessions()["1"].id.clone();
+    c.s.assign(&one, Some(&b[0].id)).unwrap();
+    c.s.scan(11, c.t, &[5, 2, 3]).unwrap();
+    assert_eq!(c.there()[0].1, Some(1));
+    // a new scan corrects a wrong one, also when they only swap places
+    c.s.scan(12, c.t, &[3, 2, 1]).unwrap();
+    assert_eq!(c.there(), slots(&[("1", Some(3)), ("3", Some(2)), ("4", Some(1))]));
+}
+
+#[test]
+fn scan_that_does_not_fit_changes_nothing() {
+    let mut c = Charger::new();
+    c.batteries(3);
+    c.say(3, &[charging("1"), charging("2")]);
+    c.s.scan(11, c.t, &[1, 2, 3]).unwrap();
+    assert_eq!(c.s.open_scan().unwrap().unwrap().3, "the charger had 2 batteries, the scan 3");
+    c.s.scan(12, c.t, &[1, 77]).unwrap();
+    assert_eq!(c.s.open_scan().unwrap().unwrap().3, "77 is not in the list yet");
+    assert_eq!(c.there(), slots(&[("1", None), ("2", None)]));
+}
+
+#[test]
+fn scan_before_the_charger_noticed_and_after_the_battery_is_gone() {
+    let mut c = Charger::new();
+    c.batteries(2);
+    c.say(3, &[charging("1")]);
+    c.s.scan(11, c.t, &[1, 2]).unwrap();
+    c.t += 30.0;
+    c.say(3, &[charging("1"), charging("2")]);
+    assert_eq!((c.there(), c.s.open_scan().unwrap()), (slots(&[("1", Some(1)), ("2", Some(2))]), None));
+
+    let mut c = Charger::new();
+    c.batteries(2);
+    c.say(3, &[charging("1")]);
+    let at = c.t - 1.0;
+    c.t += 60.0;
+    c.say(3, &[]);
+    c.say(3, &[charging("1")]);
+    c.s.scan(11, at, &[2]).unwrap();
+    assert_eq!(c.s.sessions(None).unwrap().iter().map(|s| s.battery.is_some()).collect::<Vec<_>>(), [false, true]);
+}
+
+#[test]
+fn scan_with_a_9_volt_block() {
+    let mut c = Charger::new();
+    c.batteries(2);
+    let m = c.s.save_model(&model("9V", "NiMH", 200)).unwrap();
+    c.s.add(&m, 1, 3, "", "").unwrap();
+    c.say(3, &[charging("2"), charging("3"), charging("A")]);
+    c.s.scan(11, c.t, &[3, 2, 1]).unwrap();
+    assert_eq!(c.there(), slots(&[("2", Some(2)), ("3", Some(1)), ("A", Some(3))]));
+}
+
+#[test]
+fn full_battery_put_back() {
+    let ready = ("3", false, "Charge", "Ready", 81, 1.5, 0.0, 692.0, 0.0);
+    for (wait, volts, before, expected) in [
+        (18, 1.495, ready, Some(2)),
+        (80, 1.495, ready, None),
+        (18, 1.2, ready, None),
+        (18, 1.495, ("3", true, "Charge", "Charging", 81, 1.5, 0.5, 692.0, 0.0), None),
+    ] {
+        let mut c = Charger::new();
+        let b = c.batteries(2);
+        c.say(3, &[("3", true, "Charge", "Charging", 80, 1.517, 0.5, 690.0, 0.0)]);
+        let id = c.s.open_sessions()["3"].id.clone();
+        c.s.assign(&id, Some(&b[1].id)).unwrap();
+        c.say(3, &[before]);
+        c.say(wait, &[]);
+        c.say(3, &[("3", true, "Cycle", "Charging", 0, volts, 1.0, 0.0, 0.0)]);
+        assert_eq!((c.guess("3"), c.there()[0].1), (expected, None), "after {wait} s with {volts} V");
+        c.say(3, &[]);
+        assert_eq!(c.guess("3"), None);
+    }
+}
+
+#[test]
+fn numbers_types_and_mistakes() {
+    let mut c = Charger::new();
+    let m = c.s.save_model(&model("AA", "NiMH LSD", 2000)).unwrap();
+    assert_eq!(c.s.save_model(&model("AA", "NiMH LSD", 2000)).unwrap(), m);
+    assert!(c.s.save_model(&model("AA", "Alkaline", 2000)).is_err());
+    let mut b = c.s.add(&m, 2, 4601, " ", "").unwrap();
+    assert!(c.s.add(&m, 3, 4600, "", "").is_err());
+    assert_eq!(c.s.batteries().unwrap().len(), 2);
+    c.say(3, &[charging("1")]);
+    let id = c.s.open_sessions()["1"].id.clone();
+    c.s.assign(&id, Some(&b[0].id)).unwrap();
+    b[0].no = 4602;
+    assert!(c.s.save_battery(&b[0]).is_err());
+    b[0].no = 1;
+    c.s.save_battery(&b[0]).unwrap();
+    assert_eq!((c.there()[0].1, c.s.sessions(Some(&b[0].id)).unwrap().len(), c.s.next_number().unwrap()), (Some(1), 1, 4603));
+    assert!(c.s.delete_battery(&b[0].id).is_err() && c.s.delete_model(&m).is_err());
+    c.s.delete_battery(&b[1].id).unwrap();
+    assert_eq!(c.s.batteries().unwrap().len(), 1);
+}
+
+#[test]
+fn warnings() {
+    let b = |size, tech| Battery {
+        id: String::new(),
+        no: 1,
+        model: model(size, tech, 1000),
+        bought: String::new(),
+        note: String::new(),
+        retired: false,
+    };
+    let w = |slot, size, tech, chemistry| warning(slot, &b(size, tech), chemistry).map(|w| w.dangerous);
+    assert_eq!(w("1", "AA", "NiMH", "NiMH"), None);
+    assert_eq!(w("1", "AA", "NiZn", "NiZn"), None);
+    assert_eq!(w("1", "AA", "Li-ion", "NiMH"), Some(true));
+    assert_eq!(w("1", "AA", "NiMH", "NiZn"), Some(true));
+    assert_eq!(w("1", "AA", "NiZn", "NiMH"), Some(false));
+    assert_eq!(w("A", "AA", "NiMH", "NiMH"), Some(false));
+    assert_eq!(w("A", "9V", "NiMH", "NiZn"), None);
+}
+
+#[test]
+fn program_starts_again() {
+    let dir = std::env::temp_dir().join(format!("battery-test-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("a.db");
+    let discharging = ("3", true, "Cycle", "Discharging", 500, 1.0, 0.2, 0.0, 2100.0);
+    let mut c = Charger { s: Store::open(&file).unwrap(), t: 1000.0 };
+    c.say(3, &[discharging]);
+    let device = c.s.device().to_string();
+    let mut c = Charger { s: Store::open(&file).unwrap(), t: 1005.0 };
+    c.say(3, &[("3", true, "Cycle", "Charging", 501, 0.9, 1.0, 0.0, 2159.45)]);
+    let s = c.s.sessions(None).unwrap();
+    assert_eq!((s.len(), s[0].capacity, c.s.device()), (1, Some(2159.45), &*device));
+    std::fs::remove_dir_all(dir).unwrap();
+}
