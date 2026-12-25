@@ -196,9 +196,32 @@ impl Store {
             }
         };
         let mut s = Store { db, device, open: BTreeMap::new(), last: HashMap::new(), guess: HashMap::new() };
-        let open = s.query(&format!("{SESSIONS} WHERE s.ended IS NULL AND s.device=?"), [&s.device], session)?;
-        s.open = open.into_iter().map(|x| (x.slot.clone(), x)).collect();
+        s.reload()?;
         Ok(s)
+    }
+
+    /// For a program that only watches while another one records.
+    pub fn reload(&mut self) -> Result<()> {
+        let open = self.query(&format!("{SESSIONS} WHERE s.ended IS NULL AND s.device=?"), [&self.device], session)?;
+        self.open = open.into_iter().map(|x| (x.slot.clone(), x)).collect();
+        Ok(())
+    }
+
+    /// Changes when another connection has written something.
+    pub fn others(&self) -> Result<i64> {
+        Ok(self.db.query_row("PRAGMA data_version", [], |r| r.get(0))?)
+    }
+
+    /// Changes when a list has to show something new. The second hand of a running charge is not in it.
+    pub fn state(&self) -> Result<String> {
+        let open: Vec<_> = self.open.values().map(|s| (&s.id, &s.mode, &s.battery, s.capacity)).collect();
+        let rest: String = self.db.query_row(
+            "SELECT (SELECT count(*) || '.' || count(ended) FROM session) || '/' || (SELECT count(*) || '.' || count(problem) FROM scan) || '/' ||
+             (SELECT count(*) || '.' || coalesce(sum(t % 1000003), 0) FROM fact)",
+            [],
+            |r| r.get(0),
+        )?;
+        Ok(format!("{open:?} {rest} {:?}", self.setting("folder")?))
     }
 
     /// This computer's id. Random, says nothing about it.

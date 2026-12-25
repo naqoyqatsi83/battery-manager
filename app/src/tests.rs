@@ -60,7 +60,7 @@ impl Window {
 fn walk(name: &'static str, size: [f32; 2], theme: egui::Theme) {
     let mut w = Window::demo(name, size, theme);
     assert_eq!(["1", "2", "3", "4", "A"].map(|s| w.number_in(s)), [Some(3), Some(1), Some(6), None, Some(12)]);
-    assert!(w.sees("connected, NiMH") && w.sees("Progress") && w.sees("empty about"));
+    assert!(w.sees("recording, NiMH") && w.sees("Progress") && w.sees("empty about"));
     w.shot("charger");
     // the picture of the battery opens its curves
     let at = w.h.get_by_label("Slot 2").rect().left_center() - egui::vec2(30.0, -60.0);
@@ -93,7 +93,7 @@ fn walk(name: &'static str, size: [f32; 2], theme: egui::Theme) {
     w.click("History");
     w.shot("history");
     w.click("Settings");
-    w.click("Pair a phone");
+    w.click("Pair another phone");
     assert!(w.app().shared.live().phone.offer.is_some());
     w.shot("settings");
     w.click("Cancel");
@@ -137,6 +137,15 @@ fn choosing_adding_and_mistakes() {
     w.click("Add");
     assert_eq!(w.number_in("2"), Some(13));
     assert!(w.app().data.batteries.iter().any(|b| b.no == 13 && b.fresh));
+
+    // no phone: said on every page, until somebody doesn't want one
+    assert!(w.sees("phone paired") && !w.sees("only half of it"));
+    w.app().shared.live().phone.paired = false;
+    w.steps();
+    assert!(w.sees("no phone") && w.sees("only half of it"));
+    w.shot("no-phone");
+    w.click("I do it by hand");
+    assert!(w.sees("no phone") && !w.sees("only half of it"));
 
     // a number that is taken: the form stays and says why
     w.click("Batteries");

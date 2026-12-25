@@ -1,9 +1,11 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
-//! The window. `battery-manager --demo` shows it with a pretend charger.
+//! The window. `battery-manager --demo` shows it with a pretend charger, `--record` is the recorder without a window,
+//! `--at-login` lets it start with every login.
 mod demo;
 mod draw;
 mod forms;
 mod pages;
+mod service;
 #[cfg(test)]
 mod tests;
 mod work;
@@ -34,6 +36,8 @@ pub struct Data {
     conflicts: Vec<(Battery, Battery)>,
     scan: Option<(i64, f64, String, String)>,
     folder: String,
+    /// Remind that no phone is paired; until somebody says that it stays that way.
+    ask_phone: bool,
 }
 
 impl Data {
@@ -53,6 +57,8 @@ pub struct App {
     curves: Option<draw::Curves>,
     find: String,
     form: forms::Form,
+    /// Does the recorder start at login?
+    at_login: bool,
     /// The last thing that didn't work.
     problem: Option<String>,
 }
@@ -60,6 +66,7 @@ pub struct App {
 impl App {
     pub fn new(shared: Arc<work::Shared>) -> App {
         App {
+            at_login: service::at_login(),
             shared,
             data: Data::default(),
             page: Page::Charger,
@@ -90,6 +97,7 @@ impl App {
                 conflicts: s.conflicts()?,
                 scan: s.open_scan()?,
                 folder: s.setting("folder")?.unwrap_or_default(),
+                ask_phone: s.setting("phone")?.is_none(),
             })
         };
         match all() {
@@ -163,6 +171,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     } else {
         Some(directories::ProjectDirs::from("", "", "battery-manager").ok_or("no home folder")?.data_dir().into())
     };
+    if std::env::args().any(|a| a == "--at-login") {
+        return Ok(service::set_at_login(true)?);
+    }
+    if std::env::args().any(|a| a == "--record") {
+        return work::record(dir.ok_or("not in the demo")?).map_err(|e| e as Box<dyn std::error::Error>);
+    }
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("Battery manager")

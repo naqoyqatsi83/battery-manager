@@ -50,6 +50,8 @@ pub struct State {
     pub chemistry: &'static str,
     pub hot: bool,
     pub slots: Vec<Slot>,
+    /// The packet itself, to pass it on.
+    pub raw: Vec<u8>,
 }
 
 /// One packet, or None if it is not a sane one.
@@ -84,7 +86,7 @@ pub fn parse(p: &[u8]) -> Option<State> {
             })
         })
         .collect::<Option<Vec<_>>>()?;
-    Some(State { firmware: (p[7], p[8]), chemistry: if p[9] == 1 { "NiZn" } else { "NiMH" }, hot: p[10] != 0, slots })
+    Some(State { firmware: (p[7], p[8]), chemistry: if p[9] == 1 { "NiZn" } else { "NiMH" }, hot: p[10] != 0, slots, raw: p.to_vec() })
 }
 
 /// The settings the manual recommends, in mA: ADJ-CHA for charging (half the capacity, or the next lower step) and ADJ-DIS

@@ -1,0 +1,105 @@
+//! Starting the recorder: now, and with every login. Without administrator rights, only for this user.
+use std::io;
+use std::process::{Command, Stdio};
+
+/// This program without a window, independent of the one that starts it.
+fn detached() -> io::Result<()> {
+    let mut c = Command::new(std::env::current_exe()?);
+    c.arg("--record").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(&mut c, 0);
+    #[cfg(windows)]
+    std::os::windows::process::CommandExt::creation_flags(&mut c, 0x0800_0008); // no console, detached
+    c.spawn().map(drop)
+}
+
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn ok(c: &mut Command) -> io::Result<()> {
+    let out = c.stdin(Stdio::null()).output()?;
+    if out.status.success() { Ok(()) } else { Err(io::Error::other(String::from_utf8_lossy(&out.stderr).trim().to_string())) }
+}
+
+#[cfg(target_os = "linux")]
+mod system {
+    use super::*;
+    use std::path::PathBuf;
+
+    const UNIT: &str = "battery-recorder.service";
+
+    fn file() -> io::Result<PathBuf> {
+        let base = directories::BaseDirs::new().ok_or_else(|| io::Error::other("no home folder"))?;
+        Ok(base.config_dir().join("systemd/user").join(UNIT))
+    }
+    fn systemctl(args: &[&str]) -> io::Result<()> {
+        ok(Command::new("systemctl").arg("--user").args(args))
+    }
+    pub fn at_login() -> bool {
+        file().is_ok_and(|f| f.exists())
+    }
+    pub fn set_at_login(on: bool) -> io::Result<()> {
+        let file = file()?;
+        if !on {
+            // the one that runs goes on until logout
+            systemctl(&["disable", UNIT])?;
+            std::fs::remove_file(file)?;
+            return systemctl(&["daemon-reload"]);
+        }
+        std::fs::create_dir_all(file.parent().expect("a folder"))?;
+        let exe = std::env::current_exe()?;
+        // quoted for systemd: % and \ and " mean something there
+        let exe = exe.to_str().ok_or_else(|| io::Error::other("the program's path can't be used"))?;
+        let exe = exe.replace('\\', "\\\\").replace('"', "\\\"").replace('%', "%%");
+        let text = format!(
+            "[Unit]\nDescription=Battery manager: records the charger\n\n[Service]\nExecStart=\"{exe}\" --record\nRestart=on-failure\nRestartSec=5\n\n[Install]\nWantedBy=default.target\n"
+        );
+        std::fs::write(file, text)?;
+        systemctl(&["daemon-reload"])?;
+        systemctl(&["enable", UNIT])
+    }
+    pub fn start() -> io::Result<()> {
+        if at_login() { systemctl(&["start", UNIT]) } else { detached() }
+    }
+}
+
+#[cfg(windows)]
+mod system {
+    use super::*;
+
+    const KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
+    const NAME: &str = "BatteryManagerRecorder";
+
+    fn reg(args: &[&str]) -> io::Result<()> {
+        let mut c = Command::new("reg");
+        std::os::windows::process::CommandExt::creation_flags(&mut c, 0x0800_0000);
+        ok(c.args(args))
+    }
+    pub fn at_login() -> bool {
+        reg(&["query", KEY, "/v", NAME]).is_ok()
+    }
+    pub fn set_at_login(on: bool) -> io::Result<()> {
+        if !on {
+            return reg(&["delete", KEY, "/v", NAME, "/f"]);
+        }
+        let exe = std::env::current_exe()?;
+        reg(&["add", KEY, "/v", NAME, "/t", "REG_SZ", "/d", &format!("\"{}\" --record", exe.display()), "/f"])
+    }
+    pub fn start() -> io::Result<()> {
+        detached()
+    }
+}
+
+#[cfg(not(any(target_os = "linux", windows)))]
+mod system {
+    use super::*;
+    pub fn at_login() -> bool {
+        false
+    }
+    pub fn set_at_login(_: bool) -> io::Result<()> {
+        Err(io::Error::other("not possible on this system yet"))
+    }
+    pub fn start() -> io::Result<()> {
+        detached()
+    }
+}
+
+pub use system::{at_login, set_at_login, start};

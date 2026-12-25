@@ -232,6 +232,7 @@ dependencies = [
  "egui_plot",
  "qrcode",
  "rfd",
+ "serde_json",
  "winit",
 ]
 

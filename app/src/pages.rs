@@ -64,15 +64,37 @@ impl App {
                 ui.label(RichText::new(text).color(color));
                 let (r, _) = ui.allocate_exact_size(vec2(10.0, 10.0), Sense::hover());
                 ui.painter().circle_filled(r.center(), 5.0, color);
+                // the other half: without the phone nobody tells which battery is recorded
+                let (paired, known) = {
+                    let l = self.shared.live();
+                    (l.phone.paired, l.recording())
+                };
+                if known {
+                    ui.add_space(8.0);
+                    let color = if paired { GREEN } else { ORANGE };
+                    let text = if paired { "phone paired" } else { "no phone" };
+                    if ui
+                        .add(egui::Label::new(RichText::new(text).color(color)).sense(Sense::click()))
+                        .on_hover_cursor(egui::CursorIcon::PointingHand)
+                        .clicked()
+                    {
+                        self.go(Page::Settings);
+                    }
+                    let (r, _) = ui.allocate_exact_size(vec2(10.0, 10.0), Sense::hover());
+                    ui.painter().circle_filled(r.center(), 5.0, color);
+                }
             });
         });
     }
 
     fn status(&self, ui: &Ui) -> (String, Color32) {
         let l = self.shared.live();
+        if !l.recording() {
+            return ("nothing is recorded, the recorder is starting ...".into(), RED);
+        }
         let quiet = l.at.map_or(f64::MAX, |t| crate::work::now() - t);
         if let (Some(s), true) = (&l.state, quiet < 6.0) {
-            return if s.hot { ("too hot, the charger is waiting".into(), RED) } else { (format!("connected, {}", s.chemistry), GREEN) };
+            return if s.hot { ("too hot, the charger is waiting".into(), RED) } else { (format!("recording, {}", s.chemistry), GREEN) };
         }
         let busy = self.shared.store().open_sessions().values().any(|s| !matches!(&*s.mode, "Ready" | "Error"));
         match (&l.cable, l.at) {
@@ -104,6 +126,25 @@ impl App {
                     self.act(|s| s.dismiss_scan(id));
                 }
             });
+        }
+        let no_phone = {
+            let l = self.shared.live();
+            l.recording() && !l.phone.paired && l.phone.offer.is_none()
+        };
+        if no_phone && self.data.ask_phone && self.page != Page::Settings {
+            note(
+                ui,
+                ORANGE,
+                "No phone is paired yet, so this is only half of it: the charger is recorded, but not which battery is in which slot. The app reads that from stickers on the batteries. Without it, choose them by hand.",
+                |ui| {
+                    if ui.add(strong_button("Pair a phone")).clicked() {
+                        self.go(Page::Settings);
+                    }
+                    if ui.button("I do it by hand").clicked() {
+                        self.act(|s| s.set("phone", "no"));
+                    }
+                },
+            );
         }
         for (a, b) in self.data.conflicts.clone() {
             let text =
@@ -215,7 +256,7 @@ impl App {
                             }
                             None => {
                                 // on its own line: the store must be free again when the button wants to change something
-                                let guess = self.shared.store().guess(name).map(String::from);
+                                let guess = self.shared.live().guess.get(name).cloned();
                                 if let Some(g) = self.data.battery(guess.as_deref()).cloned() {
                                     if ui.add(strong_button(&format!("Still {}?", g.no))).clicked() {
                                         let id = cur.id.clone();
@@ -680,6 +721,28 @@ impl App {
 
     pub fn settings(&mut self, ui: &mut Ui) {
         ui.set_max_width(760.0);
+        let since = {
+            let l = self.shared.live();
+            l.recorder.filter(|_| l.recording())
+        };
+        card(ui).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.label(RichText::new("Recording").size(18.0).strong());
+            ui.label(
+                RichText::new("A small program in the background listens to the charger, also while this window is closed.").color(dim(ui)),
+            );
+            match since {
+                Some((t, _)) => ui.label(RichText::new(format!("running since {}", when(t))).color(GREEN)),
+                None => ui.label(RichText::new("not running").color(RED)),
+            };
+            let mut on = self.at_login;
+            if ui.checkbox(&mut on, "Start it at login").changed() {
+                match crate::service::set_at_login(on) {
+                    Ok(()) => self.at_login = on,
+                    Err(e) => self.problem = Some(format!("That didn't work: {e}")),
+                }
+            }
+        });
         let phone = self.shared.live().phone.clone();
         card(ui).show(ui, |ui| {
             ui.set_width(ui.available_width());
@@ -703,11 +766,15 @@ impl App {
                                 .color(dim(ui)),
                         );
                         if ui.button("Cancel").clicked() {
-                            self.shared.live().phone.offer = None;
+                            let done = self.shared.set_offer(None);
+                            self.problem = done.err().map(|e| e.to_string());
                         }
                     });
                 });
                 return;
+            }
+            if !phone.paired {
+                ui.label(RichText::new("No phone is paired.").color(ORANGE));
             }
             if phone.paired {
                 let text = phone.seen.as_ref().map_or("Paired. It is collected when you open the app.".into(), |(n, t)| {
@@ -716,10 +783,8 @@ impl App {
                 ui.label(RichText::new(text).color(GREEN));
             }
             if ui.add(if phone.paired { egui::Button::new("Pair another phone") } else { strong_button("Pair a phone") }).clicked() {
-                match battery_core::pair::Key::random() {
-                    Ok(k) => self.shared.live().phone.offer = Some(k),
-                    Err(e) => self.problem = Some(e.to_string()),
-                }
+                let done = battery_core::pair::Key::random().map_err(Into::into).and_then(|k| self.shared.set_offer(Some(k)));
+                self.problem = done.err().map(|e| e.to_string());
             }
         });
         card(ui).show(ui, |ui| {

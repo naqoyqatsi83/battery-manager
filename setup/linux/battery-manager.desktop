@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Battery manager
+Comment=The Voltcraft Charge Manager 2016 and the life of your batteries
+Exec=battery-manager
+Icon=battery-manager
+StartupWMClass=battery-manager
+Categories=Utility;

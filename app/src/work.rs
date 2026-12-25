@@ -1,10 +1,17 @@
-//! Everything that happens behind the window: the charger, the common folder and the phone, each in its own thread, so that
-//! neither a sleeping network drive nor a phone that is not there can hold up the rest.
-use battery_core::charger::State;
+//! The recorder and its connection to the window.
+//!
+//! `battery-manager --record` runs without a window: charger, common folder and phone, each in its own thread, so that
+//! neither a sleeping network drive nor a phone that is not there can hold up the rest. There is only one per user.
+//! The window works on the same database. What is not in there, the charger's last packet for example, the recorder writes
+//! into `live.json` every second.
+use battery_core::charger::{SLOTS, State, parse};
 use battery_core::port::{Cable, Port};
 use battery_core::store::{Result, Store};
 use battery_core::{diary, find, pair};
 use eframe::egui;
+use serde_json::{Value, json};
+use std::collections::HashMap;
+use std::fs::File;
 use std::net::Ipv4Addr;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -24,6 +31,54 @@ pub struct Live {
     /// The last exchange with the common folder: when, or what went wrong.
     pub folder: Option<std::result::Result<f64, String>>,
     pub phone: Phone,
+    /// slot -> battery that is probably back in it
+    pub guess: HashMap<String, String>,
+    /// Since when the recorder runs, and its last sign of life.
+    pub recorder: Option<(f64, f64)>,
+}
+
+impl Live {
+    pub fn recording(&self) -> bool {
+        self.recorder.is_some_and(|(_, t)| now() - t < 5.0)
+    }
+
+    fn to_json(&self) -> Value {
+        let cable = match &self.cable {
+            None => Value::Null,
+            Some(Cable::None) => json!("none"),
+            Some(Cable::Connected) => json!("connected"),
+            Some(Cable::Refused(why)) => json!({ "refused": why }),
+        };
+        let folder = match &self.folder {
+            None => Value::Null,
+            Some(Ok(t)) => json!(t),
+            Some(Err(e)) => json!(e),
+        };
+        json!({"packet": self.state.as_ref().map(|s| s.raw.clone()), "at": self.at, "cable": cable, "folder": folder, "paired": self.phone.paired,
+            "phone": self.phone.seen, "guess": self.guess, "recorder": self.recorder})
+    }
+
+    fn from_json(v: &Value) -> Live {
+        let bytes = |v: &Value| v.as_array().map(|a| a.iter().filter_map(|b| b.as_u64().map(|b| b as u8)).collect::<Vec<u8>>());
+        Live {
+            state: bytes(&v["packet"]).and_then(|p| parse(&p)),
+            at: v["at"].as_f64(),
+            cable: match &v["cable"] {
+                Value::String(s) if s == "connected" => Some(Cable::Connected),
+                Value::String(_) => Some(Cable::None),
+                Value::Object(o) => Some(Cable::Refused(o.get("refused").and_then(Value::as_str).unwrap_or_default().into())),
+                _ => None,
+            },
+            folder: v["folder"].as_f64().map(Ok).or_else(|| v["folder"].as_str().map(|e| Err(e.into()))),
+            phone: Phone {
+                paired: v["paired"] == true,
+                offer: None,
+                seen: v["phone"][0].as_str().zip(v["phone"][1].as_f64()).map(|(n, t)| (n.into(), t)),
+            },
+            guess: v["guess"].as_object().into_iter().flatten().filter_map(|(k, v)| Some((k.clone(), v.as_str()?.into()))).collect(),
+            recorder: v["recorder"][0].as_f64().zip(v["recorder"][1].as_f64()),
+        }
+    }
 }
 
 #[derive(Default, Clone)]
@@ -86,30 +141,133 @@ impl Shared {
     }
 }
 
-pub fn start(dir: Option<PathBuf>, ctx: egui::Context) -> Result<Arc<Shared>> {
+fn shared(dir: Option<PathBuf>, ctx: egui::Context) -> Result<Arc<Shared>> {
     let store = match &dir {
         Some(d) => {
             std::fs::create_dir_all(d)?;
+            // the phone's key is in there
+            #[cfg(unix)]
+            std::fs::set_permissions(d, std::os::unix::fs::PermissionsExt::from_mode(0o700))?;
             Store::open(&d.join("history.db"))?
         }
         None => Store::in_memory()?,
     };
     let live = Live { at: store.last_heard()?, ..Live::default() };
-    let shared = Arc::new(Shared { store: Mutex::new(store), live: Mutex::new(live), changed: AtomicU64::new(1), dir, ctx });
-    let run = |f: fn(&Shared)| {
-        let s = shared.clone();
-        std::thread::spawn(move || f(&s));
-    };
-    if shared.dir.is_some() {
-        shared.live().phone.paired = load_key(&shared).is_some();
-        run(listen);
-        run(folder);
-        run(phone);
+    Ok(Arc::new(Shared { store: Mutex::new(store), live: Mutex::new(live), changed: AtomicU64::new(1), dir, ctx }))
+}
+
+fn run(s: &Arc<Shared>, f: fn(&Shared)) {
+    let s = s.clone();
+    std::thread::spawn(move || f(&s));
+}
+
+/// The window's side. Without a folder: the demo, everything in one program and in memory.
+pub fn start(dir: Option<PathBuf>, ctx: egui::Context) -> Result<Arc<Shared>> {
+    let s = shared(dir, ctx)?;
+    if s.dir.is_some() {
+        run(&s, watch);
     } else {
-        crate::demo::fill(&shared)?;
-        run(crate::demo::run);
+        s.live().recorder = Some((now(), f64::MAX));
+        s.live().phone.paired = true;
+        crate::demo::fill(&s)?;
+        run(&s, crate::demo::run);
     }
-    Ok(shared)
+    Ok(s)
+}
+
+/// The recorder. Doesn't return, except when there is one already.
+pub fn record(dir: PathBuf) -> Result<()> {
+    std::fs::create_dir_all(&dir)?;
+    let lock = File::options().create(true).truncate(false).write(true).open(dir.join("recorder.lock"))?;
+    if lock.try_lock().is_err() {
+        println!("the recorder is running already");
+        return Ok(());
+    }
+    let s = shared(Some(dir.clone()), egui::Context::default())?;
+    s.live().phone.paired = load_key(&s).is_some();
+    run(&s, listen);
+    run(&s, folder);
+    run(&s, phone);
+    let (since, file, mut others) = (now(), dir.join("live.json"), 0);
+    println!("recording");
+    loop {
+        {
+            let mut store = s.store();
+            let v = store.others()?;
+            if v != others {
+                // the window has changed something
+                store.refresh()?;
+                others = v;
+                s.touch();
+            }
+            let guess = SLOTS.iter().filter_map(|n| Some((n.to_string(), store.guess(n)?.to_string()))).collect();
+            drop(store);
+            let mut l = s.live();
+            (l.guess, l.recorder) = (guess, Some((since, now())));
+            let text = l.to_json().to_string();
+            drop(l);
+            let new = dir.join("live.new");
+            if let Err(e) = std::fs::write(&new, text).and_then(|_| std::fs::rename(&new, &file)) {
+                eprintln!("the window can't be told: {e}");
+            }
+        }
+        std::thread::sleep(Duration::from_secs(1));
+    }
+}
+
+/// Follows the recorder, and starts one if there is none.
+fn watch(s: &Shared) {
+    let dir = s.dir.as_ref().expect("not in the demo");
+    let (mut state, mut started, mut others) = (String::new(), None::<Instant>, 0);
+    loop {
+        if let Some(v) = std::fs::read(dir.join("live.json")).ok().and_then(|t| serde_json::from_slice(&t).ok()) {
+            let mut new = Live::from_json(&v);
+            new.phone.offer = offer(s);
+            *s.live() = new;
+        }
+        if !s.live().recording() && started.is_none_or(|t| t.elapsed() > Duration::from_secs(15)) {
+            started = Some(Instant::now());
+            if let Err(e) = crate::service::start() {
+                eprintln!("the recorder doesn't start: {e}");
+            }
+        }
+        let new = {
+            let mut store = s.store();
+            let v = store.others().unwrap_or(0);
+            if v != others {
+                others = v;
+                let _ = store.reload();
+            }
+            store.state().unwrap_or_default()
+        };
+        if new != state {
+            state = new;
+            s.touch();
+        }
+        s.ctx.request_repaint();
+        std::thread::sleep(Duration::from_millis(500));
+    }
+}
+
+/// The key in the QR code, as long as it is shown. The window puts it into the database, the recorder looks for a phone that
+/// has scanned it.
+const OFFER: &str = "offer";
+const OFFER_SECONDS: f64 = 300.0;
+
+fn offer(s: &Shared) -> Option<pair::Key> {
+    let text = s.store().setting(OFFER).ok()??;
+    let (key, until) = text.split_once(' ')?;
+    (until.parse::<f64>().ok()? > now()).then(|| pair::Key::from_text(key)).flatten()
+}
+
+impl Shared {
+    /// None ends the pairing.
+    pub fn set_offer(&self, key: Option<pair::Key>) -> Result<()> {
+        let text = key.as_ref().map(|k| format!("{} {}", k.to_text(), now() + OFFER_SECONDS)).unwrap_or_default();
+        self.store().set(OFFER, &text)?;
+        self.live().phone.offer = key;
+        Ok(())
+    }
 }
 
 fn listen(s: &Shared) {
@@ -185,7 +343,7 @@ fn phone(s: &Shared) {
     let (mut last, mut searched) = (None::<Ipv4Addr>, None::<Instant>);
     loop {
         std::thread::sleep(Duration::from_secs(2));
-        let offer = s.live().phone.offer.clone();
+        let offer = offer(s);
         let Some(key) = offer.clone().or_else(|| load_key(s)) else { continue };
         let mut here = last.map_or_else(Vec::new, |a| find::ask(&[a], 1).unwrap_or_default());
         let wait = Duration::from_secs(if offer.is_some() {
@@ -207,8 +365,8 @@ fn phone(s: &Shared) {
                     eprintln!("the key can't be saved: {e}");
                     continue;
                 }
-                let mut l = s.live();
-                (l.phone.offer, l.phone.paired) = (None, true);
+                let _ = s.set_offer(None);
+                s.live().phone.paired = true;
             }
             s.live().phone.seen = Some((t.phone.clone(), now()));
             let done = t.scans().and_then(|all| {
@@ -223,5 +381,41 @@ fn phone(s: &Shared) {
             });
             if matches!(done, Ok(n) if n > 0) { s.touch() } else { s.ctx.request_repaint() }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use battery_core::charger::pretend::packet;
+
+    #[test]
+    fn live_goes_through_the_file() {
+        let state = parse(&packet(&[("2", true, "Cycle", "Discharging", 60, 1.2, 0.25, 0.0, 250.0)]));
+        let phone = Phone { paired: true, offer: None, seen: Some(("Phone".into(), 5.5)) };
+        let guess = HashMap::from([("3".to_string(), "abc".to_string())]);
+        for (cable, folder) in [
+            (Some(Cable::Connected), Some(Ok(7.5))),
+            (Some(Cable::Refused("no".into())), Some(Err("gone".to_string()))),
+            (Some(Cable::None), None),
+            (None, None),
+        ] {
+            let l = Live {
+                state: state.clone(),
+                at: Some(3.5),
+                cable: cable.clone(),
+                folder: folder.clone(),
+                phone: phone.clone(),
+                guess: guess.clone(),
+                recorder: Some((1.0, now())),
+            };
+            let m = Live::from_json(&serde_json::from_str(&l.to_json().to_string()).unwrap());
+            assert_eq!(
+                (m.state, m.at, m.cable, m.folder, m.phone.paired, m.phone.seen, m.guess, m.recorder.map(|r| r.0)),
+                (state.clone(), l.at, cable, folder, true, phone.seen.clone(), guess.clone(), Some(1.0))
+            );
+        }
+        let nothing = Live::from_json(&json!({}));
+        assert!(nothing.state.is_none() && !nothing.recording());
     }
 }
