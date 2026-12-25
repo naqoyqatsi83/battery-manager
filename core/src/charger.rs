@@ -23,6 +23,10 @@ pub struct Slot {
     pub running: bool,
     pub program: &'static str,
     pub mode: &'static str,
+    /// The battery symbol on the charger's display: how full it thinks the battery is, from 0 to 1 in steps of 0.2. In no
+    /// description of the protocol; found on 2026-12-25 by comparing the byte with the display. 2 to 7 are the display's own
+    /// signs for a battery from empty to full (0 and 1 must be the arrows), 32 is a blank.
+    pub symbol: Option<f64>,
     pub minutes: i64,
     pub volts: f64,
     pub amps: f64,
@@ -78,6 +82,7 @@ pub fn parse(p: &[u8]) -> Option<State> {
                 program: PROGRAMS.get(d[1] as usize)?,
                 // the charger tops up a full battery from time to time; its numbers stay those of the finished program
                 mode: if PROGRAMS.get(d[1] as usize) == Some(&"Trickle") { "Ready" } else { MODES.get(d[2] as usize)? },
+                symbol: (2..=7).contains(&d[3]).then(|| f64::from(d[3] - 2) / 5.0),
                 minutes: short(4).into(),
                 volts: f64::from(millivolts) / 1000.0,
                 amps: f64::from(milliamps.unsigned_abs()) / 1000.0,
@@ -182,6 +187,15 @@ mod tests {
         let one = &s.slots[0];
         assert_eq!((one.occupied, one.program, one.volts, one.amps, one.charged), (true, "Charge", 1.293, 0.514, 8.58));
         assert!(!s.slots[1].occupied);
+    }
+
+    #[test]
+    fn battery_symbol() {
+        let mut p = packet(&[("1", true, "Charge", "Charging", 16, 1.528, 0.514, 137.31, 0.0)]);
+        for (byte, level) in [(32, None), (0, None), (2, Some(0.0)), (6, Some(0.8)), (7, Some(1.0)), (8, None)] {
+            p[17 + 3] = byte;
+            assert_eq!(parse(&p).unwrap().slots[0].symbol, level);
+        }
     }
 
     #[test]

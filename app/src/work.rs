@@ -275,8 +275,18 @@ impl Shared {
 
 fn listen(s: &Shared) {
     let mut port = Port::default();
+    let mut symbols = HashMap::new();
     loop {
         for state in port.listen() {
+            // a new find: these lines show whether it really goes from empty to full
+            for x in &state.slots {
+                if symbols.insert(x.name, x.symbol) != Some(x.symbol) && x.occupied {
+                    println!(
+                        "slot {}: symbol {:?}, {}, {:.3} V, {:.0} mAh in, {:.0} out",
+                        x.name, x.symbol, x.mode, x.volts, x.charged, x.discharged
+                    );
+                }
+            }
             s.hear(state, now());
         }
         let mut l = s.live();
