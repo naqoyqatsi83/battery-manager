@@ -8,9 +8,11 @@ use battery_core::store::{Battery, Session, warning};
 use eframe::egui::{self, Align, Color32, Layout, RichText, Sense, Ui, pos2, vec2};
 use egui_extras::{Column, TableBuilder};
 use std::collections::BTreeMap;
+use std::sync::mpsc::TryRecvError;
 
 /// Height of a slot's card, inside.
 const CARD: f32 = 158.0;
+const DRIVER_PAGE: &str = "https://www.silabs.com/software-and-tools/usb-to-uart-bridge-vcp-drivers";
 
 fn dim_color() -> Color32 {
     Color32::GRAY
@@ -104,6 +106,7 @@ impl App {
         let busy = self.shared.store().open_sessions().values().any(|s| !matches!(&*s.mode, "Ready" | "Error"));
         match (&l.cable, l.at) {
             (Some(Cable::Refused(why)), _) => (format!("no access to the charger: {why}"), RED),
+            (Some(Cable::NoDriver), _) => ("Windows has no driver for the charger's USB cable".into(), RED),
             (Some(Cable::None) | None, _) => ("the charger's USB cable is not connected".into(), ORANGE),
             (_, Some(t)) if busy => (format!("silent in the middle of its work, last heard {}", when(t)), RED),
             (_, Some(t)) => (format!("the charger sleeps, last heard {}", when(t)), dim(ui)),
@@ -120,6 +123,7 @@ impl App {
                 }
             });
         }
+        self.driver_note(ui);
         if let Some(x) = self.undo.clone() {
             note(ui, dim(ui), &format!("The charge of {} was removed.", when(x.started)), |ui| {
                 if ui.button("Undo").clicked() && self.act(|s| s.remove_session(&x.id, false)).is_some() {
@@ -184,6 +188,49 @@ impl App {
                 }
             });
         }
+    }
+
+    /// Windows doesn't know the charger's cable yet.
+    fn driver_note(&mut self, ui: &mut Ui) {
+        if let Some(r) = &self.driver {
+            match r.try_recv() {
+                Err(TryRecvError::Empty) => {
+                    note(
+                        ui,
+                        BLUE,
+                        "Windows Update is installing the driver for the charger's USB cable. This can take a few minutes ...",
+                        |ui| {
+                            ui.spinner();
+                        },
+                    );
+                    return;
+                }
+                Ok(Err(e)) => self.problem = Some(format!("The driver could not be installed: {e}.")),
+                Ok(Ok(())) | Err(TryRecvError::Disconnected) => {}
+            }
+            self.driver = None;
+        }
+        if !matches!(self.shared.live().cable, Some(Cable::NoDriver)) {
+            return;
+        }
+        let text =
+            "The charger's USB cable is connected, but Windows has no driver for it. Windows Update has it; an administrator has to agree.";
+        note(ui, RED, text, |ui| {
+            if ui.add(strong_button("Install the driver")).clicked() {
+                let (tell, hear) = std::sync::mpsc::channel();
+                let ctx = ui.ctx().clone();
+                std::thread::spawn(move || {
+                    let _ = tell.send(battery_core::driver::install());
+                    ctx.request_repaint();
+                });
+                (self.driver, self.problem) = (Some(hear), None);
+            }
+            if ui.button("Get it from Silicon Labs").clicked()
+                && let Err(e) = crate::service::show(std::path::Path::new(DRIVER_PAGE))
+            {
+                self.problem = Some(format!("The browser can't be opened: {e}"));
+            }
+        });
     }
 
     fn log_in(&mut self, on: bool) {

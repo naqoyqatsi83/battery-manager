@@ -46,6 +46,7 @@ impl Live {
         let cable = match &self.cable {
             None => Value::Null,
             Some(Cable::None) => json!("none"),
+            Some(Cable::NoDriver) => json!("no driver"),
             Some(Cable::Connected) => json!("connected"),
             Some(Cable::Refused(why)) => json!({ "refused": why }),
         };
@@ -65,6 +66,7 @@ impl Live {
             at: v["at"].as_f64(),
             cable: match &v["cable"] {
                 Value::String(s) if s == "connected" => Some(Cable::Connected),
+                Value::String(s) if s == "no driver" => Some(Cable::NoDriver),
                 Value::String(_) => Some(Cable::None),
                 Value::Object(o) => Some(Cable::Refused(o.get("refused").and_then(Value::as_str).unwrap_or_default().into())),
                 _ => None,
@@ -491,6 +493,7 @@ mod tests {
             (Some(Cable::Connected), Some(Ok(7.5))),
             (Some(Cable::Refused("no".into())), Some(Err("gone".to_string()))),
             (Some(Cable::None), None),
+            (Some(Cable::NoDriver), None),
             (None, None),
         ] {
             let l = Live {
