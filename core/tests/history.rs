@@ -253,6 +253,23 @@ fn full_battery_put_back() {
 }
 
 #[test]
+fn test_charge_can_be_put_aside() {
+    let mut c = Charger::new();
+    let b = c.batteries(1);
+    c.say(3, &[("1", true, "Charge", "Charging", 1, 1.3, 0.5, 8.6, 0.0)]);
+    c.s.scan(11, c.t, &[1]).unwrap();
+    let id = c.s.open_sessions()["1"].id.clone();
+    assert!(c.s.remove_session(&id, true).is_err());
+    c.say(3, &[]);
+    let s = c.s.sessions(Some(&b[0].id)).unwrap().remove(0);
+    assert_eq!((&*s.mode, s.capacity, s.counts(2000)), ("Charging", None, false));
+    c.s.remove_session(&id, true).unwrap();
+    assert_eq!((c.s.sessions(None).unwrap().len(), c.s.removed().unwrap().len()), (0, 1));
+    c.s.remove_session(&id, false).unwrap();
+    assert_eq!((c.s.sessions(Some(&b[0].id)).unwrap(), c.s.removed().unwrap().len()), (vec![s], 0));
+}
+
+#[test]
 fn numbers_types_and_mistakes() {
     let mut c = Charger::new();
     let m = c.s.save_model(&model("AA", "NiMH LSD", 2000)).unwrap();
@@ -309,5 +326,7 @@ fn program_starts_again() {
     c.say(3, &[("3", true, "Cycle", "Charging", 501, 0.9, 1.0, 0.0, 2159.45)]);
     let s = c.s.sessions(None).unwrap();
     assert_eq!((s.len(), s[0].capacity, c.s.device()), (1, Some(2159.45), &*device));
+    // Windows doesn't delete open files
+    drop(c);
     std::fs::remove_dir_all(dir).unwrap();
 }

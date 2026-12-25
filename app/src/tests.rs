@@ -92,6 +92,24 @@ fn walk(name: &'static str, size: [f32; 2], theme: egui::Theme) {
     w.shot("batteries");
     w.click("History");
     w.shot("history");
+    // the newest of the finished ones: removed, undone, removed, found again
+    let n = w.app().data.sessions.len();
+    let old = w.app().data.sessions.iter().find(|s| s.ended.is_some()).expect("in the demo").id.clone();
+    w.app().session = Some(old.clone());
+    w.steps();
+    w.click("Remove");
+    assert!(w.app().data.sessions.len() == n - 1 && w.sees("was removed"));
+    w.shot("removed");
+    w.click("Undo");
+    assert!(w.app().data.sessions.len() == n && !w.sees("was removed"));
+    w.app().session = Some(old.clone());
+    w.steps();
+    w.click("Remove");
+    w.click("Removed (1)");
+    w.app().session = Some(old);
+    w.steps();
+    w.click("Put back");
+    assert!(w.app().data.sessions.len() == n && !w.sees("Removed ("));
     w.click("Settings");
     w.click("Pair another phone");
     assert!(w.app().shared.live().phone.offer.is_some());

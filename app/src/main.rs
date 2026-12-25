@@ -33,6 +33,7 @@ pub struct Data {
     by_id: HashMap<String, usize>,
     capacities: HashMap<String, f64>,
     sessions: Vec<Session>,
+    removed: Vec<Session>,
     conflicts: Vec<(Battery, Battery)>,
     scan: Option<(i64, f64, String, String)>,
     folder: String,
@@ -55,6 +56,10 @@ pub struct App {
     /// The charge whose curves are shown.
     session: Option<String>,
     curves: Option<draw::Curves>,
+    /// Just taken out of the history: can be undone until the page is left.
+    undo: Option<Session>,
+    /// The history shows what was removed.
+    show_removed: bool,
     find: String,
     form: forms::Form,
     /// Does the recorder start at login?
@@ -73,6 +78,8 @@ impl App {
             battery: None,
             session: None,
             curves: None,
+            undo: None,
+            show_removed: false,
             find: String::new(),
             form: forms::Form::None,
             problem: None,
@@ -94,6 +101,7 @@ impl App {
                 models: s.models()?,
                 capacities: s.capacities()?,
                 sessions: s.sessions(None)?,
+                removed: s.removed()?,
                 conflicts: s.conflicts()?,
                 scan: s.open_scan()?,
                 folder: s.setting("folder")?.unwrap_or_default(),
@@ -127,6 +135,7 @@ impl App {
 
     fn go(&mut self, page: Page) {
         (self.page, self.battery, self.session) = (page, None, None);
+        (self.undo, self.show_removed) = (None, false);
     }
 
     pub fn ui(&mut self, ui: &mut egui::Ui) {

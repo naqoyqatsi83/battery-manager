@@ -97,6 +97,13 @@ pub struct Session {
     pub error: bool,
 }
 
+impl Session {
+    /// Was this a charge that wears a battery with this capacity? A minute for a test, or topping up a full one, is not.
+    pub fn counts(&self, rated: i64) -> bool {
+        self.charged >= rated as f64 * 0.1
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Sample {
     pub t: f64,
@@ -159,6 +166,9 @@ fn session(r: &Row) -> rusqlite::Result<Session> {
 
 const SESSIONS: &str =
     "SELECT s.*, f.value battery FROM session s LEFT JOIN fact f ON f.kind='session' AND f.id=s.id AND f.field='battery'";
+
+/// Put aside by the person. The data stays, here and in the diaries, so that it can come back.
+const REMOVED: &str = "EXISTS (SELECT 1 FROM fact r WHERE r.kind='session' AND r.id=s.id AND r.field='removed' AND r.value='true')";
 
 fn sample(r: &Row) -> rusqlite::Result<Sample> {
     Ok(Sample {
@@ -597,7 +607,20 @@ impl Store {
     /// Newest first.
     pub fn sessions(&self, battery: Option<&str>) -> Result<Vec<Session>> {
         let b = battery.map(|b| json!(b).to_string());
-        self.query(&format!("{SESSIONS} WHERE ?1 IS NULL OR f.value=?1 ORDER BY s.started DESC, s.slot"), [b], session)
+        self.query(&format!("{SESSIONS} WHERE (?1 IS NULL OR f.value=?1) AND NOT {REMOVED} ORDER BY s.started DESC, s.slot"), [b], session)
+    }
+
+    /// The ones that were put aside.
+    pub fn removed(&self) -> Result<Vec<Session>> {
+        self.query(&format!("{SESSIONS} WHERE {REMOVED} ORDER BY s.started DESC, s.slot"), [], session)
+    }
+
+    /// Takes a session out of the history, a test for example, or puts it back. Not while the battery is still in.
+    pub fn remove_session(&mut self, id: &str, removed: bool) -> Result<()> {
+        if self.open.values().any(|s| s.id == id) {
+            return Err("this battery is still in the charger".into());
+        }
+        self.together(|s| s.put("session", id, json!({"removed": removed})))
     }
 
     pub fn samples(&self, session: &str) -> Result<Vec<Sample>> {

@@ -122,6 +122,10 @@ fn correction_on_the_other_computer_wins() {
     both(&mut a, &mut b, &f.0);
     same(&a, &b);
     assert_eq!(a.sessions(None).unwrap()[0].battery, Some(two.id));
+    b.remove_session(&s, true).unwrap();
+    both(&mut a, &mut b, &f.0);
+    same(&a, &b);
+    assert_eq!((a.sessions(None).unwrap().len(), a.removed().unwrap().len()), (0, 1));
 }
 
 #[test]

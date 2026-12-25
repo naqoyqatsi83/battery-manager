@@ -120,6 +120,13 @@ impl App {
                 }
             });
         }
+        if let Some(x) = self.undo.clone() {
+            note(ui, dim(ui), &format!("The charge of {} was removed.", when(x.started)), |ui| {
+                if ui.button("Undo").clicked() && self.act(|s| s.remove_session(&x.id, false)).is_some() {
+                    self.undo = None;
+                }
+            });
+        }
         if let Some((id, time, numbers, problem)) = self.data.scan.clone() {
             let text = format!(
                 "The scan of {} ({}) doesn't fit: {problem}. Scan again, or choose the batteries by hand.",
@@ -477,6 +484,19 @@ impl App {
                     {
                         (self.battery, self.session) = (Some(b.id.clone()), None);
                     }
+                    // what still runs is no entry of the history yet
+                    let removed = self.data.removed.iter().any(|x| x.id == s.id);
+                    if removed && ui.button("Put back").clicked() && self.act(|x| x.remove_session(&s.id, false)).is_some() {
+                        self.session = None;
+                    }
+                    let in_charger = self.shared.store().open_sessions().values().any(|x| x.id == s.id);
+                    if !removed
+                        && !in_charger
+                        && ui.button("Remove").on_hover_text("Takes this charge out of the history, a test for example.").clicked()
+                        && self.act(|x| x.remove_session(&s.id, true)).is_some()
+                    {
+                        (self.undo, self.session) = (Some(s.clone()), None);
+                    }
                     if ui.button(if who.is_some() { "Wrong battery?" } else { "Which battery?" }).clicked() {
                         self.form = Form::Pick { session: s.id.clone(), slot: s.slot.clone(), find: String::new() };
                     }
@@ -518,9 +538,9 @@ impl App {
         }
         let mut charges = std::collections::HashMap::<&str, (usize, f64)>::new();
         for s in &self.data.sessions {
-            if let Some(b) = &s.battery {
-                let e = charges.entry(b).or_insert((0, 0.0));
-                *e = (e.0 + 1, e.1.max(s.seen));
+            if let Some(b) = self.data.battery(s.battery.as_deref()) {
+                let e = charges.entry(&b.id).or_insert((0, 0.0));
+                *e = (e.0 + usize::from(s.counts(b.model.rated)), e.1.max(s.seen));
             }
         }
         let mut go = None;
@@ -541,7 +561,7 @@ impl App {
                     row.col(|ui| drop(ui.label(faded(ui, b.model.size.clone()))));
                     row.col(|ui| self.health(ui, b));
                     row.col(|ui| drop(ui.label(faded(ui, count(b, n)))));
-                    row.col(|ui| drop(ui.label(RichText::new(if n > 0 { when(last) } else { "never".into() }).color(dim(ui)))));
+                    row.col(|ui| drop(ui.label(RichText::new(if last > 0.0 { when(last) } else { "never".into() }).color(dim(ui)))));
                     row.col(|ui| {
                         let text = if b.retired { "retired" } else { &b.place };
                         let r = ui.add(egui::Label::new(faded(ui, text.into())).truncate());
@@ -558,7 +578,7 @@ impl App {
         if go.is_some() {
             (self.battery, self.session) = (go, None);
         }
-        ui.label(RichText::new("Health is measured by the charger's programs CYCLE and ALIVE. A + means: used before it was added, so there were more charges.").small().color(dim(ui)));
+        ui.label(RichText::new("Health is measured by the charger's programs CYCLE and ALIVE. A + means: used before it was added, so there were more charges. Only those with at least a tenth of the capacity count.").small().color(dim(ui)));
     }
 
     fn health(&self, ui: &mut Ui, b: &Battery) {
@@ -630,7 +650,14 @@ impl App {
                             ui.end_row();
                         }
                     };
-                    row("Charges", &format!("{}, {:.1} Ah altogether", count(&b, sessions.len()), into / 1000.0));
+                    row(
+                        "Charges",
+                        &format!(
+                            "{}, {:.1} Ah altogether",
+                            count(&b, sessions.iter().filter(|s| s.counts(b.model.rated)).count()),
+                            into / 1000.0
+                        ),
+                    );
                     row("When added", if b.fresh { "brand new" } else { "used before" });
                     let ma = |x: Option<i64>| x.map_or("automatic".into(), |x| format!("{x} mA"));
                     let (charge, discharge) = settings(&b.model.size, &b.model.tech, b.model.rated);
@@ -658,16 +685,23 @@ impl App {
     // ---- history ----
 
     pub fn history(&mut self, ui: &mut Ui) {
-        ui.add(
-            egui::TextEdit::singleline(&mut self.find)
-                .hint_text("Find: number, vendor, torch ...")
-                .desired_width(260.0)
-                .margin(vec2(10.0, 6.0)),
-        );
+        ui.horizontal(|ui| {
+            ui.add(
+                egui::TextEdit::singleline(&mut self.find)
+                    .hint_text("Find: number, vendor, torch ...")
+                    .desired_width(260.0)
+                    .margin(vec2(10.0, 6.0)),
+            );
+            let n = self.data.removed.len();
+            if n == 0 {
+                self.show_removed = false;
+            } else if ui.selectable_label(self.show_removed, format!("Removed ({n})")).clicked() {
+                (self.show_removed, self.session) = (!self.show_removed, None);
+            }
+        });
         let find = self.find.trim();
-        let seen: Vec<Session> = self
-            .data
-            .sessions
+        let from = if self.show_removed { &self.data.removed } else { &self.data.sessions };
+        let seen: Vec<Session> = from
             .iter()
             .filter(|s| find.is_empty() || self.data.battery(s.battery.as_deref()).is_some_and(|b| hit(b, find)))
             .cloned()
