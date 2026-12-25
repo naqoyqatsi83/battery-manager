@@ -100,6 +100,12 @@ pub fn settings(size: &str, tech: &str, rated: i64) -> (Option<i64>, Option<i64>
     ((!nizn).then_some(charge), discharge)
 }
 
+/// Is this more than the manual recommends for any battery (1 C, a full charge in an hour)? With ADJ-CHA on AUTO the charger
+/// goes up to 2 A, whatever is written on the battery: it can't read it.
+pub fn too_fast(size: &str, tech: &str, rated: i64, amps: f64) -> bool {
+    size != "9V" && tech != "NiZn" && amps * 1000.0 > rated as f64 * 1.05
+}
+
 /// Cuts the byte stream into packets.
 #[derive(Default)]
 pub struct Splitter {
@@ -189,6 +195,8 @@ mod tests {
         assert_eq!(settings("AAA", "NiMH", 800), (Some(500), Some(150)));
         assert_eq!(settings("AA", "NiZn", 1600), (None, Some(400)));
         assert_eq!(settings("9V", "NiMH", 200), (None, None));
+        // the first real charge on AUTO: 1350 mAh with 2.05 A, 2600 mAh with 1.03 A
+        assert!(too_fast("AA", "NiMH", 1350, 2.052) && !too_fast("AA", "NiMH", 2600, 1.028) && !too_fast("AA", "NiMH", 1350, 1.028));
     }
 
     #[test]

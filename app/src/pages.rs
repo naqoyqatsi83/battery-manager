@@ -2,7 +2,7 @@
 use crate::draw::{self, BLUE, GREEN, ORANGE, RED, bar, card, dim, duration, health, strong_button, when};
 use crate::forms::Form;
 use crate::{App, Page};
-use battery_core::charger::{SLOTS, Slot, State, settings};
+use battery_core::charger::{SLOTS, Slot, State, settings, too_fast};
 use battery_core::port::Cable;
 use battery_core::store::{Battery, Session, warning};
 use eframe::egui::{self, Align, Color32, Layout, RichText, Sense, Ui, pos2, vec2};
@@ -165,10 +165,7 @@ impl App {
         let warn = b.as_ref().and_then(|b| warning(name, b, chemistry));
         let danger = warn.as_ref().is_some_and(|w| w.dangerous) || cur.is_some_and(|c| c.mode == "Error");
         let chosen = cur.is_some_and(|c| self.session.as_ref() == Some(&c.id));
-        let mut frame = card(ui).inner_margin(10);
-        if danger || chosen {
-            frame = frame.stroke(egui::Stroke::new(2.0, if danger { RED } else { BLUE }));
-        }
+        let frame = card(ui).inner_margin(10);
         let mut pick = false;
         // the card takes its clicks before its buttons are made, so that they lie on top
         let r = ui.scope_builder(egui::UiBuilder::new().id_salt(("slot", name)).sense(Sense::click()), |ui| {
@@ -249,7 +246,8 @@ impl App {
                             ui.label(RichText::new("being topped up").small().color(dim(ui)));
                         }
                         if let Some(s) = live {
-                            ui.label(RichText::new(format!("{:.2} V, {:.2} A", s.volts, s.amps)).small().color(dim(ui)));
+                            let color = if b.as_ref().is_some_and(|b| hurried(b, s)) { ORANGE } else { dim(ui) };
+                            ui.label(RichText::new(format!("{:.2} V, {:.2} A", s.volts, s.amps)).small().color(color));
                         }
                         let program = cur
                             .program
@@ -262,6 +260,15 @@ impl App {
                 });
             })
         });
+        if danger || chosen {
+            // painted over the card: a thicker frame would take more room, and everything beside it would move
+            ui.painter().rect_stroke(
+                r.response.rect,
+                12,
+                egui::Stroke::new(2.0, if danger { RED } else { BLUE }),
+                egui::StrokeKind::Inside,
+            );
+        }
         if pick && let Some(c) = cur {
             self.form = Form::Pick { session: c.id.clone(), slot: name.into(), find: String::new() };
             return;
@@ -301,6 +308,14 @@ impl App {
                     });
                     return;
                 }
+                let fast: Vec<&Battery> = live
+                    .iter()
+                    .flat_map(|l| &l.slots)
+                    .filter_map(|x| {
+                        let b = self.data.battery(open.get(x.name)?.battery.as_deref())?;
+                        hurried(b, x).then_some(b)
+                    })
+                    .collect();
                 let done = lines.iter().all(|l| matches!(&*l.1.mode, "Ready" | "Error"));
                 ui.label(RichText::new(if done { "All ready" } else { "Progress" }).size(18.0).strong().color(if done {
                     GREEN
@@ -313,6 +328,12 @@ impl App {
                         ui.add_sized([54.0, 18.0], egui::Label::new(RichText::new(no).strong()).halign(Align::Min));
                         ui.add(egui::Label::new(RichText::new(text).color(color)).truncate());
                     });
+                }
+                if !fast.is_empty() {
+                    let who: Vec<String> = fast.iter().map(|b| b.no.to_string()).collect();
+                    let gentle = fast.iter().filter_map(|b| settings(&b.model.size, &b.model.tech, b.model.rated).0).min().unwrap_or(500);
+                    let text = format!("{}: fast charging, may shorten the life. Gentler: ADJ-CHA {gentle} mA.", who.join(", "));
+                    ui.label(RichText::new(text).small().color(ORANGE));
                 }
             });
         });
@@ -355,6 +376,7 @@ impl App {
                 let then = if s.program.as_deref() == Some("Discharge") { "" } else { ", then it is charged" };
                 match capacity.map(|c| c - s.discharged).filter(|l| *l > 0.0).and_then(&at) {
                     Some(t) => (format!("empty about {t}{then}"), ORANGE),
+                    None if capacity.is_none() => (format!("discharging{then}"), ORANGE),
                     None => (format!("almost empty{then}"), ORANGE),
                 }
             }
@@ -832,4 +854,9 @@ fn small_tag(ui: &mut Ui, text: &str) {
         .show(ui, |ui| {
             ui.add(egui::Label::new(RichText::new(text).small()).truncate()).on_hover_text(text);
         });
+}
+
+/// Charging with more than the battery should get.
+fn hurried(b: &Battery, live: &Slot) -> bool {
+    live.mode == "Charging" && too_fast(&b.model.size, &b.model.tech, b.model.rated, live.amps)
 }

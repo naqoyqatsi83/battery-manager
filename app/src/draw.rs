@@ -209,6 +209,8 @@ fn plot<'a>(
         .allow_scroll(false)
         .allow_boxed_zoom(false)
         .show_background(false)
+        // the same room for the numbers in every plot, or the curves jump from one battery to the next
+        .y_axis_min_width(46.0)
         .grid_color(ui.visuals().text_color().gamma_multiply(0.28))
         .grid_spacing(egui::Rangef::new(26.0, 200.0))
         .show_x(true)

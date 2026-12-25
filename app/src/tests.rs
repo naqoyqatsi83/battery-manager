@@ -47,6 +47,10 @@ impl Window {
             picture.save(format!("{dir}/{}-{page}.png", self.name)).expect("saved");
         }
     }
+    /// Where the slots and the display are.
+    fn places(&self) -> Vec<egui::Rect> {
+        ["Slot 1", "Slot 2", "Slot 3", "Slot 4", "Slot A", "Progress", "Slot B"].iter().map(|l| self.h.get_by_label(l).rect()).collect()
+    }
     fn number_in(&mut self, slot: &str) -> Option<i64> {
         let id = self.app().shared.store().open_sessions().get(slot)?.battery.clone();
         self.app().data.battery(id.as_deref()).map(|b| b.no)
@@ -64,8 +68,10 @@ fn walk(name: &'static str, size: [f32; 2], theme: egui::Theme) {
         w.h.event(egui::Event::PointerMoved(at));
         w.h.event(egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() });
     }
+    let before = w.places();
     w.steps();
     assert!(w.sees("Voltage, V") && w.sees("Cycle since"));
+    assert_eq!(w.places(), before, "something moved when a battery was chosen");
     w.shot("curves");
     w.click("All about it");
     assert!(w.sees("Capacity over its life") && w.sees("brand new") && w.sees("discharged with 0.2") && w.sees("ADJ-DIS 450 mA"));
@@ -107,7 +113,14 @@ fn choosing_adding_and_mistakes() {
     w.h.key_press(egui::Key::Enter);
     w.steps();
     assert_eq!((w.number_in("1"), w.number_in("2")), (Some(1), None));
-    assert!(w.sees("Which battery?"));
+    assert!(w.sees("Which battery?") && !w.sees("fast charging") && w.sees("discharging, then") && !w.sees("almost"));
+    // 800 mAh and 1.03 A
+    let small = w.app().data.batteries.iter().find(|b| b.no == 8).expect("in the demo").id.clone();
+    let session = w.app().shared.store().open_sessions()["1"].id.clone();
+    w.app().act(|s| s.assign(&session, Some(&small)));
+    w.steps();
+    assert!(w.sees("8: fast charging") && w.sees("ADJ-CHA 500 mA"));
+    w.shot("fast");
     w.click("Which battery?");
     w.click("+ New battery");
     assert!(w.sees("New battery in slot 2"));
