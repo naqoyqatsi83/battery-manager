@@ -102,4 +102,40 @@ mod system {
     }
 }
 
+/// The address of a share that was opened in GNOME's file manager, from the path it gets there. None for other folders.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn share(folder: &str) -> Option<String> {
+    let name = folder.split_once("/gvfs/smb-share:")?.1.split('/').next()?;
+    let part = |key: &str| name.split(',').find_map(|p| p.strip_prefix(key)?.strip_prefix('='));
+    let (server, share) = (part("server")?, part("share")?);
+    // a user in the path belongs into the address, or the login isn't found
+    let user = part("user").map(|u| format!("{u}@")).unwrap_or_default();
+    Some(format!("smb://{user}{server}/{share}"))
+}
+
+/// Such a share is only there after somebody has clicked on it. This does the same, with the password that the file manager
+/// has kept. Without one it fails, it never asks.
+pub fn connect(folder: &str) {
+    #[cfg(target_os = "linux")]
+    if let Some(address) = share(folder)
+        && !std::path::Path::new(folder).exists()
+        && let Err(e) = ok(Command::new("timeout").args(["20", "gio", "mount", &address]))
+    {
+        eprintln!("{address}: {e}");
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = folder;
+}
+
 pub use system::{at_login, set_at_login, start};
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn address_of_a_share() {
+        let at = |p: &str| super::share(p);
+        assert_eq!(at("/run/user/1000/gvfs/smb-share:server=nas.local,share=data/batteries").as_deref(), Some("smb://nas.local/data"));
+        assert_eq!(at("/run/user/1000/gvfs/smb-share:server=nas,share=data,user=me").as_deref(), Some("smb://me@nas/data"));
+        assert_eq!(at("/home/me/Nextcloud/batteries"), None);
+    }
+}

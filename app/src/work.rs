@@ -311,6 +311,7 @@ fn folder(s: &Shared) {
             s.live().folder = None;
             continue;
         };
+        crate::service::connect(&folder);
         // an own connection: a slow network drive must not keep the charger waiting
         let done = Store::open(&dir.join("history.db")).and_then(|mut own| diary::exchange(&mut own, Path::new(&folder)));
         let news = done.as_ref().is_ok_and(|d| d.read > 0);
