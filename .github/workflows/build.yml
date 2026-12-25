@@ -45,7 +45,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo test -p battery-core
       # the window's tests need a graphics card, which this machine doesn't have
-      - run: cargo test -p battery-manager -- --skip tests::every_page --skip tests::choosing
+      - run: cargo test -p battery-manager -- --skip tests::every_page --skip tests::choosing --skip tests::a_cable
       - run: cargo build --release -p battery-manager
       - name: Installer
         shell: pwsh
@@ -77,6 +77,9 @@ jobs:
             $n = @(Get-Process battery-manager -ErrorAction SilentlyContinue).Count
             if ($n -ne 1) { throw "$n recorders in round $round" }
           }
+          # there is no charger here: nothing to install, and no question
+          $p = Run "$app\battery-manager.exe" "--driver"
+          if ($p.ExitCode) { throw "driver without a cable: $($p.ExitCode)" }
           # a second one must give up
           $two = Start-Process "$app\battery-manager.exe" -ArgumentList "--record" -PassThru
           Start-Sleep 3

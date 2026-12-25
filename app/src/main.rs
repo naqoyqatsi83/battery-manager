@@ -1,6 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 //! The window. `battery-manager --demo` shows it with a pretend charger, `--record` is the recorder without a window,
-//! `--at-login [off]` lets it start with every login.
+//! `--at-login [off]` lets it start with every login, `--driver` gets the driver for the charger's cable on Windows.
 mod demo;
 mod draw;
 mod forms;
@@ -11,6 +11,7 @@ mod stickers;
 mod tests;
 mod work;
 
+use battery_core::driver;
 use battery_core::store::{Battery, Model, Session};
 use eframe::egui;
 use std::collections::HashMap;
@@ -67,6 +68,8 @@ pub struct App {
     form: forms::Form,
     /// Does the recorder start at login?
     at_login: bool,
+    /// The driver of the charger's cable is being installed; the thread says how it went.
+    driver: Option<std::sync::mpsc::Receiver<Result<(), String>>>,
     /// The last thing that didn't work.
     problem: Option<String>,
 }
@@ -85,6 +88,7 @@ impl App {
             show_removed: false,
             find: String::new(),
             form: forms::Form::None,
+            driver: None,
             problem: None,
         }
     }
@@ -187,6 +191,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // for installers
     if let Some(i) = std::env::args().position(|a| a == "--at-login") {
         return Ok(service::set_at_login(std::env::args().nth(i + 1).as_deref() != Some("off"))?);
+    }
+    // for the installer: does nothing if the cable isn't there or has its driver
+    if std::env::args().any(|a| a == "--driver") {
+        return if driver::missing() { Ok(driver::install()?) } else { Ok(()) };
+    }
+    if std::env::args().any(|a| a == "--driver-as-admin") {
+        std::process::exit(driver::install_as_admin());
     }
     if std::env::args().any(|a| a == "--record") {
         return work::record(dir.ok_or("not in the demo")?).map_err(|e| e as Box<dyn std::error::Error>);

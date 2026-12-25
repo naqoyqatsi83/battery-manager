@@ -206,3 +206,24 @@ fn choosing_adding_and_mistakes() {
     w.click("Cancel");
     w.click("Close");
 }
+
+#[test]
+fn a_cable_without_driver() {
+    let mut w = Window::demo("driver", [1100.0, 780.0], egui::Theme::Dark);
+    assert!(!w.sees("Install the driver"));
+    w.app().shared.live().cable = Some(battery_core::port::Cable::NoDriver);
+    w.steps();
+    assert!(w.sees("Windows has no driver for it") && w.sees("Install the driver"));
+    w.shot("missing");
+    // not the button: that would really install it
+    let (tell, hear) = std::sync::mpsc::channel();
+    w.app().driver = Some(hear);
+    w.steps();
+    assert!(w.sees("is installing the driver") && !w.sees("Install the driver"));
+    tell.send(Err("no".into())).unwrap();
+    w.steps();
+    assert!(w.sees("could not be installed: no.") && w.sees("Install the driver"));
+    w.app().shared.live().cable = Some(battery_core::port::Cable::Connected);
+    w.steps();
+    assert!(!w.sees("Install the driver"));
+}

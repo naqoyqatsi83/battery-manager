@@ -43,7 +43,10 @@ cargo build --release -p battery-manager
 sh setup/linux/install.sh
 ```
 
-**Windows:** start `battery-manager.exe`. Keep it in a place where it can stay: *Start at login* remembers it.
+**Windows:** connect the charger over USB, then start the installer, `battery-manager-...-setup.exe`. If Windows has no driver
+for the charger's cable yet, it gets it from Windows Update; only that asks for an administrator. If the cable is plugged in
+later, the window offers the same. Should Windows Update not have it: the "CP210x Universal Windows Driver" from
+[Silicon Labs](https://www.silabs.com/software-and-tools/usb-to-uart-bridge-vcp-drivers).
 
 A small recorder runs in the background from then on, also while the window is closed. *Settings > Recording* shows it.
 

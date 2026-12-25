@@ -217,6 +217,7 @@ dependencies = [
  "serialport",
  "sha2 0.10.9",
  "snow",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

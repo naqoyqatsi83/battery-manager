@@ -25,6 +25,8 @@ fn candidates() -> Vec<String> {
 pub enum Cable {
     /// No such device on the USB.
     None,
+    /// It is there, but Windows has no driver for it.
+    NoDriver,
     /// It is there, but the system doesn't let us read it.
     Refused(String),
     Connected,
@@ -82,6 +84,9 @@ impl Port {
                 Err(e) if self.cable == Cable::None => self.cable = Cable::Refused(format!("{name}: {}", e.description)),
                 Err(_) => {}
             }
+        }
+        if self.cable == Cable::None && crate::driver::missing() {
+            self.cable = Cable::NoDriver;
         }
     }
 }
