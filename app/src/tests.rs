@@ -2,11 +2,17 @@
 use super::*;
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
+use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
+
+/// Windows draws without a screen by its own renderer (WARP), and that crashes when several windows use it at once.
+static ONE_BY_ONE: Mutex<()> = Mutex::new(());
 
 struct Window {
     h: Harness<'static, Option<App>>,
     name: &'static str,
+    /// The last field: the next one starts when the window is gone.
+    _turn: Option<MutexGuard<'static, ()>>,
 }
 
 impl Window {
@@ -18,7 +24,8 @@ impl Window {
             })
             .ui(ui);
         };
-        let mut w = Window { h: Harness::builder().with_size(size).with_theme(theme).wgpu().build_ui_state(show, None), name };
+        let turn = cfg!(windows).then(|| ONE_BY_ONE.lock().unwrap_or_else(|e| e.into_inner()));
+        let mut w = Window { h: Harness::builder().with_size(size).with_theme(theme).wgpu().build_ui_state(show, None), name, _turn: turn };
         // the demo runs through its first hour
         let start = Instant::now();
         while !w.app().shared.live().at.is_some_and(|t| work::now() - t < 3.0) {

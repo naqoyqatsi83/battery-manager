@@ -331,3 +331,42 @@ fn program_starts_again() {
     drop(c);
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn a_pause_and_a_finished_battery() {
+    let ready = |minutes, charged| ("1", false, "Charge", "Ready", minutes, 1.45, 0.0, charged, 0.0);
+    // what was in before, what is in after five hours, and the number of charges
+    for (before, after, n) in [
+        (ready(34, 291.0), ready(34, 291.0), 1),
+        (ready(34, 291.0), ready(60, 800.0), 2),
+        (ready(34, 291.0), ready(34, 250.0), 2),
+        (("1", true, "Charge", "Charging", 30, 1.4, 0.5, 250.0, 0.0), ready(34, 291.0), 1),
+        (("1", true, "Charge", "Charging", 30, 1.4, 0.5, 250.0, 0.0), ready(34, 200.0), 2),
+        // put in later than the old one: its clock is too low
+        (("1", true, "Charge", "Charging", 30, 1.4, 0.5, 250.0, 0.0), ("1", true, "Charge", "Charging", 120, 1.4, 0.5, 900.0, 0.0), 2),
+        (("1", true, "Charge", "Charging", 30, 1.4, 0.5, 250.0, 0.0), ("1", true, "Cycle", "Charging", 330, 1.4, 0.5, 900.0, 0.0), 2),
+        (("1", true, "Charge", "Charging", 30, 1.4, 0.5, 250.0, 0.0), ("1", true, "Charge", "Charging", 330, 1.4, 0.5, 900.0, 0.0), 1),
+    ] {
+        let mut c = Charger::new();
+        c.say(3, &[before]);
+        c.t += 5.0 * 3600.0;
+        c.say(3, &[after]);
+        let s = c.s.sessions(None).unwrap();
+        assert_eq!(s.len(), n, "{before:?} {after:?}");
+        assert_eq!(s.last().unwrap().charged, if n == 2 { before.7 } else { after.7 });
+    }
+}
+
+#[test]
+fn nobody_there_at_the_end_of_the_discharge() {
+    let mut c = Charger::new();
+    c.say(3, &[("1", true, "Cycle", "Discharging", 100, 1.2, 0.3, 480.0, 700.0)]);
+    c.t += 4.0 * 3600.0;
+    // the charger has lost the number: nothing is better than 700
+    c.say(3, &[("1", true, "Cycle", "Charging", 340, 1.4, 0.5, 100.0, 0.0)]);
+    assert!(c.s.sessions(None).unwrap().iter().all(|s| s.capacity.is_none()));
+    // or it still has it, also for a computer that has seen nothing before
+    let mut c = Charger::new();
+    c.say(3, &[("1", true, "Cycle", "Charging", 340, 1.4, 0.5, 100.0, 1500.0)]);
+    assert_eq!(c.s.sessions(None).unwrap()[0].capacity, Some(1500.0));
+}

@@ -26,6 +26,8 @@ good.
 - **Warnings** for Li-ion batteries in the charger, a wrong NiZn setting, and charging that is too fast for the battery
 - **Made for testing, too:** a charge that was only a try can be removed from the history, and put back
 - **Several computers, one history**, through any common folder: a NAS, Nextcloud, Syncthing, Dropbox, OneDrive
+- **Two systems on one computer:** with a common folder, a charge goes on as one when the computer is started with the other
+  system in the middle of it
 - **Everything stays at home:** no account, no cloud, no server
 
 ![One battery](docs/battery.png)
