@@ -25,6 +25,7 @@ good.
   The phone asks by itself when something new is in the charger
 - **Warnings** for Li-ion batteries in the charger, a wrong NiZn setting, and charging that is too fast for the battery
 - **Made for testing, too:** a charge that was only a try can be removed from the history, and put back
+- **Lists your way:** sorted by any column, with dates in the format you like, and back and forward with the mouse
 - **Several computers, one history**, through any common folder: a NAS, Nextcloud, Syncthing, Dropbox, OneDrive
 - **Everything stays at home:** no account, no cloud, no server
 

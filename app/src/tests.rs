@@ -2,11 +2,17 @@
 use super::*;
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
+use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
+
+/// Windows draws without a screen by its own renderer (WARP), and that crashes when several windows use it at once.
+static ONE_BY_ONE: Mutex<()> = Mutex::new(());
 
 struct Window {
     h: Harness<'static, Option<App>>,
     name: &'static str,
+    /// The last field: the next one starts when the window is gone.
+    _turn: Option<MutexGuard<'static, ()>>,
 }
 
 impl Window {
@@ -18,7 +24,8 @@ impl Window {
             })
             .ui(ui);
         };
-        let mut w = Window { h: Harness::builder().with_size(size).with_theme(theme).wgpu().build_ui_state(show, None), name };
+        let turn = cfg!(windows).then(|| ONE_BY_ONE.lock().unwrap_or_else(|e| e.into_inner()));
+        let mut w = Window { h: Harness::builder().with_size(size).with_theme(theme).wgpu().build_ui_state(show, None), name, _turn: turn };
         // the demo runs through its first hour
         let start = Instant::now();
         while !w.app().shared.live().at.is_some_and(|t| work::now() - t < 3.0) {
@@ -55,6 +62,18 @@ impl Window {
     /// Where the slots and the display are.
     fn places(&self) -> Vec<egui::Rect> {
         ["Slot 1", "Slot 2", "Slot 3", "Slot 4", "Slot A", "Progress", "Slot B"].iter().map(|l| self.h.get_by_label(l).rect()).collect()
+    }
+    fn press(&mut self, button: egui::PointerButton) {
+        for pressed in [true, false] {
+            let pos = egui::pos2(500.0, 300.0);
+            self.h.event(egui::Event::PointerButton { pos, button, pressed, modifiers: Default::default() });
+        }
+        self.steps();
+    }
+    /// The first of the texts in the list, from the top.
+    fn first(&self, texts: &[&str]) -> String {
+        let top = |t: &&&str| self.h.query_all_by_label(t).map(|n| n.rect().top()).fold(f32::MAX, f32::min);
+        texts.iter().min_by(|a, b| top(a).total_cmp(&top(b))).expect("some").to_string()
     }
     fn number_in(&mut self, slot: &str) -> Option<i64> {
         let id = self.app().shared.store().open_sessions().get(slot)?.battery.clone();
@@ -205,6 +224,98 @@ fn choosing_adding_and_mistakes() {
     w.shot("type");
     w.click("Cancel");
     w.click("Close");
+}
+
+#[test]
+fn back_and_forward() {
+    use egui::PointerButton::{Extra1, Extra2};
+    let mut w = Window::demo("steps", [1100.0, 780.0], egui::Theme::Dark);
+    let now = |w: &mut Window| (w.app().page as u8, w.app().battery.clone(), w.app().session.clone());
+    w.press(Extra1);
+    assert_eq!(now(&mut w), (Page::Charger as u8, None, None));
+    w.click("Batteries");
+    // never used, so that it can be deleted
+    let id = w.app().data.batteries.iter().find(|b| b.no == 4).expect("in the demo").id.clone();
+    w.app().battery = Some(id.clone());
+    w.steps();
+    w.click("History");
+    let charge = w.app().data.sessions.iter().find(|s| s.ended.is_some()).expect("in the demo").id.clone();
+    w.app().session = Some(charge.clone());
+    w.steps();
+    let all = [
+        (Page::Charger as u8, None, None),
+        (Page::Batteries as u8, None, None),
+        (Page::Batteries as u8, Some(id.clone()), None),
+        (Page::History as u8, None, None),
+        (Page::History as u8, None, Some(charge)),
+    ];
+    for place in all.iter().rev().skip(1) {
+        w.press(Extra1);
+        assert_eq!(&now(&mut w), place);
+    }
+    for place in &all[1..] {
+        w.press(Extra2);
+        assert_eq!(&now(&mut w), place);
+    }
+    w.press(Extra2);
+    assert_eq!(now(&mut w), all[4]);
+    w.h.key_press_modifiers(egui::Modifiers::ALT, egui::Key::ArrowLeft);
+    w.steps();
+    assert_eq!(now(&mut w), all[3]);
+    // nothing that was typed is lost
+    w.app().form = forms::Form::Types;
+    w.steps();
+    w.press(Extra1);
+    assert_eq!(now(&mut w), all[3]);
+    w.app().form = forms::Form::None;
+    // a deleted battery is skipped, and a new page forgets the way forward
+    assert!(w.app().act(|s| s.delete_battery(&id)).is_some());
+    w.steps();
+    w.press(Extra1);
+    assert_eq!(now(&mut w), all[1]);
+    w.click("Settings");
+    w.press(Extra2);
+    assert_eq!(now(&mut w).0, Page::Settings as u8);
+}
+
+#[test]
+fn sorted_lists_and_dates() {
+    let mut w = Window::demo("lists", [1100.0, 780.0], egui::Theme::Dark);
+    w.click("Batteries");
+    assert!(w.sees("bought second-hand"));
+    assert_eq!(w.first(&["1", "9", "10", "12"]), "1");
+    w.click("No.");
+    assert_eq!(w.first(&["1", "9", "10", "12"]), "1");
+    w.click("No.");
+    assert_eq!(w.first(&["1", "9", "10", "12"]), "12");
+    w.shot("sorted");
+    // the row that is clicked is the one that opens
+    w.click("12");
+    let id = w.app().battery.clone();
+    assert_eq!(w.app().data.battery(id.as_deref()).map(|b| b.no), Some(12));
+    w.click("Batteries");
+    // without a value: at the end, both ways
+    for _ in 0..2 {
+        w.click("Health");
+        assert_ne!(w.first(&["1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12"]), "12");
+        assert!(["1", "2", "5", "6"].contains(&&*w.first(&["1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12"])));
+    }
+    w.click("Settings");
+    w.shot("dates");
+    for d in draw::Dates::ALL {
+        w.app().act(|s| s.set("dates", d.name()));
+        w.steps();
+        assert_eq!(w.app().data.dates, d);
+        w.click("Batteries");
+        w.shot(&format!("batteries-{}", d.name()));
+        w.click("History");
+        w.shot(&format!("history-{}", d.name()));
+    }
+    let times = |w: &Window| w.h.query_all_by_label_contains(" mAh").count();
+    assert!(times(&w) > 0);
+    w.click("Capacity");
+    w.click("Capacity");
+    w.shot("history-sorted");
 }
 
 #[test]

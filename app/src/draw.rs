@@ -105,22 +105,77 @@ pub fn health(part: f64) -> (Color32, &'static str) {
     }
 }
 
-pub fn when(t: f64) -> String {
-    let Some(d) = chrono::DateTime::from_timestamp(t as i64, 0) else { return "?".into() };
-    let d = d.with_timezone(&chrono::Local);
-    let days = (chrono::Local::now().date_naive() - d.date_naive()).num_days();
-    match days {
-        0 => d.format("today, %H:%M").to_string(),
-        1 => d.format("yesterday, %H:%M").to_string(),
-        2..=300 => d.format("%-d %b, %H:%M").to_string(),
-        _ => d.format("%-d %b %Y").to_string(),
+/// How past dates are written, chosen in the settings of each computer.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Dates {
+    #[default]
+    Words,
+    Seconds,
+    Iso,
+    Dots,
+    Slashes,
+    American,
+}
+
+fn local(t: f64) -> Option<chrono::DateTime<chrono::Local>> {
+    Some(chrono::DateTime::from_timestamp(t as i64, 0)?.with_timezone(&chrono::Local))
+}
+
+impl Dates {
+    pub const ALL: [Dates; 6] = [Dates::Words, Dates::Seconds, Dates::Iso, Dates::Dots, Dates::Slashes, Dates::American];
+
+    /// The name in the settings, and the formats of the day and of the time.
+    fn parts(self) -> (&'static str, &'static str, &'static str) {
+        match self {
+            Dates::Words => ("words", "%-d %b %Y", "%H:%M"),
+            Dates::Seconds => ("seconds", "%Y-%m-%d", "%H:%M:%S"),
+            Dates::Iso => ("iso", "%Y-%m-%d", "%H:%M"),
+            Dates::Dots => ("dots", "%d.%m.%Y", "%H:%M"),
+            Dates::Slashes => ("slashes", "%d/%m/%Y", "%H:%M"),
+            Dates::American => ("american", "%m/%d/%Y", "%-I:%M %p"),
+        }
+    }
+    pub fn name(self) -> &'static str {
+        self.parts().0
+    }
+    /// The usual one if there is no such name.
+    pub fn named(name: &str) -> Dates {
+        Dates::ALL.into_iter().find(|d| d.name() == name).unwrap_or_default()
+    }
+    pub fn when(self, t: f64) -> String {
+        let Some(d) = local(t) else { return "?".into() };
+        let (_, day, time) = self.parts();
+        if self != Dates::Words {
+            return d.format(&format!("{day} {time}")).to_string();
+        }
+        let days = (chrono::Local::now().date_naive() - d.date_naive()).num_days();
+        match days {
+            0 => d.format("today, %H:%M").to_string(),
+            1 => d.format("yesterday, %H:%M").to_string(),
+            2..=300 => d.format("%-d %b, %H:%M").to_string(),
+            _ => d.format(day).to_string(),
+        }
+    }
+    pub fn day(self, t: f64) -> String {
+        local(t).map(|d| d.format(self.parts().1).to_string()).unwrap_or_default()
+    }
+    /// A moment of a curve.
+    fn moment(self, t: f64) -> String {
+        if self == Dates::Words { clock(t) } else { self.when(t) }
+    }
+    /// Room for the longest one in a list.
+    pub fn width(self) -> f32 {
+        match self {
+            Dates::Words => 125.0,
+            Dates::Seconds | Dates::American => 160.0,
+            _ => 135.0,
+        }
     }
 }
 
 /// A time in the next days.
 pub fn clock(t: f64) -> String {
-    let Some(d) = chrono::DateTime::from_timestamp(t as i64, 0) else { return "?".into() };
-    let d = d.with_timezone(&chrono::Local);
+    let Some(d) = local(t) else { return "?".into() };
     d.format(if d.date_naive() == chrono::Local::now().date_naive() { "%H:%M" } else { "%a %H:%M" }).to_string()
 }
 
@@ -160,7 +215,7 @@ impl Curves {
         }
     }
 
-    pub fn show(&self, ui: &mut Ui) {
+    pub fn show(&self, ui: &mut Ui, dates: Dates) {
         if self.volts.len() < 2 {
             ui.label(RichText::new("The curves start in a few seconds.").color(dim(ui)));
             return;
@@ -196,7 +251,7 @@ impl Curves {
                     .map(|(name, points, color)| (points[i], format!("{:.digits$} {unit} {name}", points[i][1]), *color))
                     .collect::<Vec<_>>();
                 let hour = self.volts[i][0];
-                let when = format!("{}, {}\n{}", hours(hour), clock(self.started + hour * 3600.0), self.modes[i]);
+                let when = format!("{}, {}\n{}", hours(hour), dates.moment(self.started + hour * 3600.0), self.modes[i]);
                 probe(ui, &shown.transform, &values, &when);
             }
         };
@@ -279,10 +334,9 @@ fn plot<'a>(ui: &Ui, id: impl std::hash::Hash + std::fmt::Debug, from_zero: bool
 }
 
 /// The measured capacities of a battery over its life.
-pub fn life(ui: &mut Ui, id: &str, measured: &[(f64, f64)], rated: f64) {
+pub fn life(ui: &mut Ui, id: &str, measured: &[(f64, f64)], rated: f64, dates: Dates) {
     let points: Vec<[f64; 2]> = measured.iter().map(|&(t, c)| [t / 86400.0, c]).collect();
-    let day =
-        |x: f64| chrono::DateTime::from_timestamp((x * 86400.0) as i64, 0).map(|d| d.format("%-d %b %Y").to_string()).unwrap_or_default();
+    let day = move |x: f64| dates.day(x * 86400.0);
     let grid = ui.visuals().text_color().gamma_multiply(0.35);
     let all = points.clone();
     let shown = plot(ui, ("life", id), true, day).include_y(rated * 1.08).show(ui, |p| {
@@ -314,7 +368,19 @@ pub fn qr(ui: &mut Ui, text: &str, size: f32) {
 
 #[cfg(test)]
 mod tests {
-    use super::nearest;
+    use super::{Dates, nearest};
+    use chrono::TimeZone;
+
+    #[test]
+    fn dates() {
+        let t = chrono::Local.with_ymd_and_hms(2024, 2, 5, 14, 5, 9).unwrap().timestamp() as f64;
+        assert_eq!(
+            Dates::ALL.map(|d| d.when(t)),
+            ["5 Feb 2024", "2024-02-05 14:05:09", "2024-02-05 14:05", "05.02.2024 14:05", "05/02/2024 14:05", "02/05/2024 2:05 PM"]
+        );
+        assert!(Dates::ALL.iter().all(|d| Dates::named(d.name()) == *d));
+        assert_eq!((Dates::named(""), Dates::Iso.day(t)), (Dates::Words, "2024-02-05".into()));
+    }
 
     #[test]
     fn nearest_point() {

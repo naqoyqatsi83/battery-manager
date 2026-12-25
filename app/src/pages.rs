@@ -1,12 +1,13 @@
 //! What is on the pages.
-use crate::draw::{self, BLUE, GREEN, ORANGE, RED, bar, card, dim, duration, health, strong_button, when};
+use crate::draw::{self, BLUE, GREEN, ORANGE, RED, bar, card, dim, duration, health, strong_button};
 use crate::forms::Form;
 use crate::{App, Page};
 use battery_core::charger::{SLOTS, Slot, State, settings, too_fast};
 use battery_core::port::Cable;
-use battery_core::store::{Battery, Session, warning};
+use battery_core::store::{Battery, SIZES, Session, warning};
 use eframe::egui::{self, Align, Color32, Layout, RichText, Sense, Ui, pos2, vec2};
 use egui_extras::{Column, TableBuilder};
+use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::sync::mpsc::TryRecvError;
 
@@ -108,8 +109,8 @@ impl App {
             (Some(Cable::Refused(why)), _) => (format!("no access to the charger: {why}"), RED),
             (Some(Cable::NoDriver), _) => ("Windows has no driver for the charger's USB cable".into(), RED),
             (Some(Cable::None) | None, _) => ("the charger's USB cable is not connected".into(), ORANGE),
-            (_, Some(t)) if busy => (format!("silent in the middle of its work, last heard {}", when(t)), RED),
-            (_, Some(t)) => (format!("the charger sleeps, last heard {}", when(t)), dim(ui)),
+            (_, Some(t)) if busy => (format!("silent in the middle of its work, last heard {}", self.data.dates.when(t)), RED),
+            (_, Some(t)) => (format!("the charger sleeps, last heard {}", self.data.dates.when(t)), dim(ui)),
             (_, None) => ("waiting for the charger".into(), dim(ui)),
         }
     }
@@ -125,7 +126,7 @@ impl App {
         }
         self.driver_note(ui);
         if let Some(x) = self.undo.clone() {
-            note(ui, dim(ui), &format!("The charge of {} was removed.", when(x.started)), |ui| {
+            note(ui, dim(ui), &format!("The charge of {} was removed.", self.data.dates.when(x.started)), |ui| {
                 if ui.button("Undo").clicked() && self.act(|s| s.remove_session(&x.id, false)).is_some() {
                     self.undo = None;
                 }
@@ -134,7 +135,7 @@ impl App {
         if let Some((id, time, numbers, problem)) = self.data.scan.clone() {
             let text = format!(
                 "The scan of {} ({}) doesn't fit: {problem}. Scan again, or choose the batteries by hand.",
-                when(time),
+                self.data.dates.when(time),
                 numbers.replace(' ', ", ")
             );
             note(ui, ORANGE, &text, |ui| {
@@ -546,7 +547,10 @@ impl App {
                         ui.label(RichText::new(format!("Unknown battery, slot {}", s.slot)).size(18.0).strong());
                     }
                 }
-                ui.label(RichText::new(format!("{} since {}", s.program.as_deref().unwrap_or("In"), when(s.started))).color(dim(ui)));
+                ui.label(
+                    RichText::new(format!("{} since {}", s.program.as_deref().unwrap_or("In"), self.data.dates.when(s.started)))
+                        .color(dim(ui)),
+                );
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     if ui.button("Close").clicked() {
                         self.session = None;
@@ -574,7 +578,7 @@ impl App {
                 });
             });
             if let Some(c) = &self.curves {
-                c.show(ui);
+                c.show(ui, self.data.dates);
             }
         });
         ui.add_space(8.0);
@@ -600,7 +604,7 @@ impl App {
                 self.form = Form::stickers(&self.data, None);
             }
         });
-        let seen: Vec<Battery> = self.data.batteries.iter().filter(|b| hit(b, &self.find)).cloned().collect();
+        let mut seen: Vec<Battery> = self.data.batteries.iter().filter(|b| hit(b, &self.find)).cloned().collect();
         if seen.is_empty() {
             let text = if self.data.batteries.is_empty() {
                 "No batteries yet. Add some, or put one into the charger and tell which one it is."
@@ -617,14 +621,31 @@ impl App {
                 *e = (e.0 + usize::from(s.counts(b.model.rated)), e.1.max(s.seen));
             }
         }
+        let order = self.order.get("batteries").copied();
+        sort(&mut seen, order, |b, column| {
+            let (n, last) = charges.get(&*b.id).copied().unwrap_or_default();
+            match column {
+                0 => By::number(b.no as f64),
+                1 => By::text(&label(b)),
+                2 => By::number(SIZES.iter().position(|s| *s == b.model.size).unwrap_or(SIZES.len()) as f64),
+                3 if b.model.tech == "Li-ion" => None,
+                3 => By::number(self.data.capacities.get(&b.id)? / b.model.rated as f64),
+                4 => By::number(n as f64),
+                5 => By::more_than_0(last),
+                6 => By::text(used_in(b)),
+                _ => By::text(&b.note),
+            }
+        });
         let mut go = None;
+        let mut title = None;
         card(ui).inner_margin(egui::Margin::symmetric(12, 8)).show(ui, |ui| {
-            let columns = [60.0, 190.0, 50.0, 230.0, 80.0, 130.0];
-            table(
+            let columns = [50.0, 165.0, 45.0, 190.0, 75.0, self.data.dates.width(), 115.0];
+            title = table(
                 ui,
                 "batteries",
                 &columns,
-                &["No.", "Battery", "Size", "Health", "Charges", "Last time", "Used in"],
+                &["No.", "Battery", "Size", "Health", "Charges", "Last time", "Used in", "Note"],
+                order,
                 seen.len(),
                 |row, i| {
                     let b = &seen[i];
@@ -635,20 +656,20 @@ impl App {
                     row.col(|ui| drop(ui.label(faded(ui, b.model.size.clone()))));
                     row.col(|ui| self.health(ui, b));
                     row.col(|ui| drop(ui.label(faded(ui, count(b, n)))));
-                    row.col(|ui| drop(ui.label(RichText::new(if last > 0.0 { when(last) } else { "never".into() }).color(dim(ui)))));
                     row.col(|ui| {
-                        let text = if b.retired { "retired" } else { &b.place };
-                        let r = ui.add(egui::Label::new(faded(ui, text.into())).truncate());
-                        if !b.note.is_empty() {
-                            r.on_hover_text(&b.note);
-                        }
+                        drop(ui.label(RichText::new(if last > 0.0 { self.data.dates.when(last) } else { "never".into() }).color(dim(ui))))
                     });
+                    row.col(|ui| drop(ui.add(egui::Label::new(faded(ui, used_in(b).into())).truncate())));
+                    // one line; cut off, it shows all of it under the mouse
+                    let note = b.note.split_whitespace().collect::<Vec<_>>().join(" ");
+                    row.col(|ui| drop(ui.add(egui::Label::new(RichText::new(note).color(dim(ui))).truncate())));
                     if row.response().clicked() {
                         go = Some(b.id.clone());
                     }
                 },
             );
         });
+        self.sort_by("batteries", order, title);
         if go.is_some() {
             (self.battery, self.session) = (go, None);
         }
@@ -661,7 +682,7 @@ impl App {
         } else if let Some(c) = self.data.capacities.get(&b.id) {
             let part = c / b.model.rated as f64;
             let (color, _) = health(part);
-            bar(ui, part as f32, color, 90.0);
+            bar(ui, part as f32, color, 60.0);
             ui.label(percent(part));
             ui.label(RichText::new(format!("{c:.0} mAh")).color(dim(ui)));
         } else {
@@ -711,7 +732,7 @@ impl App {
                         ui.label(RichText::new(percent(part)).size(44.0).strong().color(color));
                         ui.label(format!("{word}: holds {c:.0} of {} mAh", b.model.rated));
                         let with = with.map(|a| format!(", discharged with {a:.2} A")).unwrap_or_default();
-                        ui.label(RichText::new(format!("measured {}{with}", when(t))).color(dim(ui)));
+                        ui.label(RichText::new(format!("measured {}{with}", self.data.dates.when(t))).color(dim(ui)));
                     }
                     None => {
                         ui.label(RichText::new("Not measured yet").size(22.0));
@@ -749,7 +770,7 @@ impl App {
                 ui.columns(2, |c| {
                     facts(&mut c[0]);
                     c[1].label(RichText::new("Capacity over its life, mAh").strong());
-                    draw::life(&mut c[1], id, &measured, b.model.rated as f64);
+                    draw::life(&mut c[1], id, &measured, b.model.rated as f64, self.data.dates);
                 });
             } else {
                 facts(ui);
@@ -794,19 +815,36 @@ impl App {
             ui.label(RichText::new("Nothing here yet.").color(dim(ui)));
             return;
         }
+        let id = if who { "charges" } else { "charges of one" };
+        // the newest first, until somebody wants something else
+        let order = Some(self.order.get(id).copied().unwrap_or((0, true)));
+        let mut all: Vec<&Session> = all.iter().collect();
+        sort(&mut all, order, |s, column| match column {
+            0 => By::number(s.started),
+            1 if who => By::number(self.data.battery(s.battery.as_deref())?.no as f64),
+            1 => By::text(&s.slot),
+            2 => By::text(s.program.as_deref()?),
+            3 => By::more_than_0(s.charged),
+            4 => By::more_than_0(s.discharged),
+            5 => By::more_than_0(s.capacity?),
+            6 => By::number(s.minutes as f64),
+            _ => By::text(end(s).0),
+        });
         let mut go = None;
+        let mut title = None;
         card(ui).inner_margin(egui::Margin::symmetric(12, 8)).show(ui, |ui| {
             let first = if who { "Battery" } else { "Slot" };
-            table(
+            title = table(
                 ui,
-                "charges",
-                &[150.0, 190.0, 90.0, 95.0, 95.0, 110.0, 80.0],
+                id,
+                &[self.data.dates.width() + 20.0, 190.0, 90.0, 95.0, 95.0, 110.0, 80.0],
                 &["When", first, "Program", "In", "Out", "Capacity", "Time", "End"],
+                order,
                 all.len(),
                 |row, i| {
-                    let s = &all[i];
+                    let s = all[i];
                     row.set_selected(self.session.as_ref() == Some(&s.id));
-                    row.col(|ui| drop(ui.label(when(s.started))));
+                    row.col(|ui| drop(ui.label(self.data.dates.when(s.started))));
                     row.col(|ui| {
                         let b = self.data.battery(s.battery.as_deref());
                         match (who, b) {
@@ -832,8 +870,16 @@ impl App {
                 },
             );
         });
+        self.sort_by(id, order, title);
         if go.is_some() {
             self.session = if self.session == go { None } else { go };
+        }
+    }
+
+    /// A click on a column's title: by this column, or the other way round.
+    fn sort_by(&mut self, table: &'static str, order: Option<(usize, bool)>, title: Option<usize>) {
+        if let Some(i) = title {
+            self.order.insert(table, (i, order == Some((i, false))));
         }
     }
 
@@ -852,7 +898,7 @@ impl App {
                 RichText::new("A small program in the background listens to the charger, also while this window is closed.").color(dim(ui)),
             );
             match since {
-                Some((t, _)) => ui.label(RichText::new(format!("running since {}", when(t))).color(GREEN)),
+                Some((t, _)) => ui.label(RichText::new(format!("running since {}", self.data.dates.when(t))).color(GREEN)),
                 None => ui.label(RichText::new("not running").color(RED)),
             };
             let mut on = self.at_login;
@@ -896,7 +942,9 @@ impl App {
             if phone.paired {
                 let text = match &phone.seen {
                     Some((name, _)) if phone.connected => format!("Connected with {name}."),
-                    Some((name, t)) => format!("Paired with {name}, last here {}. Open the app there to connect.", when(*t)),
+                    Some((name, t)) => {
+                        format!("Paired with {name}, last here {}. Open the app there to connect.", self.data.dates.when(*t))
+                    }
                     None => "Paired, but not here since the recorder has started. Open the app on the phone.".into(),
                 };
                 ui.label(RichText::new(text).color(GREEN));
@@ -915,7 +963,7 @@ impl App {
                 ui.label(&folder);
                 let state = self.shared.live().folder.clone();
                 match state {
-                    Some(Ok(t)) => drop(ui.label(RichText::new(format!("up to date, {}", when(t))).color(GREEN))),
+                    Some(Ok(t)) => drop(ui.label(RichText::new(format!("up to date, {}", self.data.dates.when(t))).color(GREEN))),
                     Some(Err(e)) => drop(ui.label(RichText::new(format!("waiting: {e}")).color(ORANGE))),
                     None => drop(ui.label(RichText::new("reading ...").color(dim(ui)))),
                 }
@@ -933,6 +981,22 @@ impl App {
                     self.act(|s| s.set("folder", ""));
                 }
             });
+        });
+        card(ui).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.label(RichText::new("Date and time").size(18.0).strong());
+            ui.label(RichText::new("How they are written in the lists. Only for this computer.").color(dim(ui)));
+            let now = crate::work::now();
+            let example = |d: draw::Dates| if d == draw::Dates::Words { format!("in words: {}", d.when(now)) } else { d.when(now) };
+            let mut dates = self.data.dates;
+            egui::ComboBox::from_id_salt("dates").width(230.0).selected_text(example(dates)).show_ui(ui, |ui| {
+                for d in draw::Dates::ALL {
+                    ui.selectable_value(&mut dates, d, example(d));
+                }
+            });
+            if dates != self.data.dates {
+                self.act(|s| s.set("dates", dates.name()));
+            }
         });
         card(ui).show(ui, |ui| {
             ui.set_width(ui.available_width());
@@ -980,17 +1044,87 @@ fn note(ui: &mut Ui, color: Color32, text: &str, buttons: impl FnOnce(&mut Ui)) 
     });
 }
 
-fn table(ui: &mut Ui, id: &str, widths: &[f32], titles: &[&str], n: usize, mut row: impl FnMut(&mut egui_extras::TableRow, usize)) {
+fn used_in(b: &Battery) -> &str {
+    if b.retired { "retired" } else { &b.place }
+}
+
+/// What a column is sorted by.
+#[derive(PartialEq, PartialOrd)]
+enum By {
+    Number(f64),
+    Text(String),
+}
+
+impl By {
+    fn number(x: f64) -> Option<By> {
+        Some(By::Number(x))
+    }
+    fn more_than_0(x: f64) -> Option<By> {
+        (x > 0.0).then_some(By::Number(x))
+    }
+    fn text(x: &str) -> Option<By> {
+        (!x.trim().is_empty()).then(|| By::Text(x.trim().to_lowercase()))
+    }
+}
+
+/// By a column, `true`: the largest first. What has no value there is always at the end, equal ones stay as they were.
+fn sort<T>(rows: &mut Vec<T>, order: Option<(usize, bool)>, by: impl Fn(&T, usize) -> Option<By>) {
+    let Some((column, down)) = order else { return };
+    let mut all: Vec<(Option<By>, T)> = rows.drain(..).map(|x| (by(&x, column), x)).collect();
+    all.sort_by(|(a, _), (b, _)| match (a, b) {
+        (Some(a), Some(b)) => {
+            let o = a.partial_cmp(b).unwrap_or(Ordering::Equal);
+            if down { o.reverse() } else { o }
+        }
+        _ => a.is_none().cmp(&b.is_none()),
+    });
+    rows.extend(all.into_iter().map(|x| x.1));
+}
+
+/// The fonts have none.
+fn arrow(ui: &mut Ui, down: bool, color: Color32) {
+    let (r, _) = ui.allocate_exact_size(vec2(8.0, 5.0), Sense::hover());
+    let points = if down { [r.left_top(), r.right_top(), r.center_bottom()] } else { [r.left_bottom(), r.center_top(), r.right_bottom()] };
+    ui.painter().add(egui::Shape::convex_polygon(points.to_vec(), color, egui::Stroke::NONE));
+}
+
+/// Tells which title was clicked.
+fn table(
+    ui: &mut Ui,
+    id: &str,
+    widths: &[f32],
+    titles: &[&str],
+    order: Option<(usize, bool)>,
+    n: usize,
+    mut row: impl FnMut(&mut egui_extras::TableRow, usize),
+) -> Option<usize> {
+    let mut clicked = None;
+    // a table keeps the width of its last column: a new one when the others have changed
+    let room = widths.iter().sum::<f32>() as i32;
     egui::ScrollArea::horizontal().id_salt((id, "wide")).show(ui, |ui| {
-        let mut t =
-            TableBuilder::new(ui).id_salt(id).vscroll(false).sense(Sense::click()).cell_layout(Layout::left_to_right(Align::Center));
+        let mut t = TableBuilder::new(ui)
+            .id_salt((id, room))
+            .vscroll(false)
+            .sense(Sense::click())
+            .cell_layout(Layout::left_to_right(Align::Center));
         for w in widths {
             t = t.column(Column::exact(*w));
         }
         t.column(Column::remainder().at_least(110.0))
             .header(28.0, |mut h| {
-                for title in titles {
-                    h.col(|ui| drop(ui.label(RichText::new(*title).small().color(dim(ui)))));
+                for (i, title) in titles.iter().enumerate() {
+                    let (_, r) = h.col(|ui| {
+                        ui.spacing_mut().item_spacing.x = 4.0;
+                        let down = order.filter(|o| o.0 == i).map(|o| o.1);
+                        let color = if down.is_some() { ui.visuals().text_color() } else { dim(ui) };
+                        ui.label(RichText::new(*title).small().color(color));
+                        if let Some(down) = down {
+                            arrow(ui, down, color);
+                        }
+                    });
+                    if r.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                        clicked = Some(i);
+                    }
                 }
             })
             .body(|body| {
@@ -1000,6 +1134,7 @@ fn table(ui: &mut Ui, id: &str, widths: &[f32], titles: &[&str], n: usize, mut r
                 })
             });
     });
+    clicked
 }
 
 pub fn hit(b: &Battery, find: &str) -> bool {
@@ -1057,7 +1192,22 @@ fn hurried(b: &Battery, live: &Slot) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::estimate;
+    use super::{By, estimate, sort};
+
+    #[test]
+    fn sorting() {
+        let by = |x: &(i64, f64), column: usize| if column == 0 { By::number(x.0 as f64) } else { By::more_than_0(x.1) };
+        let sorted = |order| {
+            let mut all = vec![(10, 5.0), (9, 0.0), (2, 7.0), (30, 5.0)];
+            sort(&mut all, order, by);
+            all.iter().map(|x| x.0).collect::<Vec<_>>()
+        };
+        assert_eq!(sorted(None), [10, 9, 2, 30]);
+        assert_eq!((sorted(Some((0, false))), sorted(Some((0, true)))), (vec![2, 9, 10, 30], vec![30, 10, 9, 2]));
+        // no value: at the end both times; equal ones: as before both times
+        assert_eq!((sorted(Some((1, false))), sorted(Some((1, true)))), (vec![10, 30, 2, 9], vec![2, 10, 30, 9]));
+        assert!(By::text("alpha") < By::text("Beta") && By::text(" ").is_none());
+    }
 
     #[test]
     fn charger_knows_better() {
