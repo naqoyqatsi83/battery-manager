@@ -38,6 +38,11 @@ impl Window {
         self.h.get_by_label(label).click();
         self.steps();
     }
+    /// The "Remove" of the question; the one that has opened it is still there behind it.
+    fn confirm(&mut self) {
+        self.h.query_all_by_label("Remove").last().expect("the question").click();
+        self.steps();
+    }
     fn sees(&self, text: &str) -> bool {
         self.h.query_all_by_label_contains(text).next().is_some()
     }
@@ -98,6 +103,13 @@ fn walk(name: &'static str, size: [f32; 2], theme: egui::Theme) {
     w.app().session = Some(old.clone());
     w.steps();
     w.click("Remove");
+    // it asks first, and says what would be lost
+    assert!(w.sees("Remove this charge?") && w.sees("loses this result"));
+    w.shot("remove");
+    w.click("Cancel");
+    assert_eq!(w.app().data.sessions.len(), n);
+    w.click("Remove");
+    w.confirm();
     assert!(w.app().data.sessions.len() == n - 1 && w.sees("was removed"));
     w.shot("removed");
     w.click("Undo");
@@ -105,6 +117,7 @@ fn walk(name: &'static str, size: [f32; 2], theme: egui::Theme) {
     w.app().session = Some(old.clone());
     w.steps();
     w.click("Remove");
+    w.confirm();
     w.click("Removed (1)");
     w.app().session = Some(old);
     w.steps();

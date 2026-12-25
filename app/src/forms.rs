@@ -1,8 +1,8 @@
 //! The windows in the window: adding, editing, choosing.
-use crate::draw::{RED, dim, strong_button};
-use crate::pages::{hit, label, tech};
+use crate::draw::{RED, dim, duration, strong_button, when};
+use crate::pages::{end, hit, label, tech};
 use crate::{App, Data};
-use battery_core::store::{Battery, Model, SIZES, TECHS};
+use battery_core::store::{Battery, Model, SIZES, Session, TECHS};
 use eframe::egui::{self, Align, ComboBox, DragValue, Grid, Layout, RichText, TextEdit, Ui, vec2};
 
 const VENDORS: [&str; 13] = [
@@ -33,6 +33,8 @@ pub enum Form {
     Edit(Box<Battery>),
     Types,
     Type(Box<Model>),
+    /// Really take this charge out of the history?
+    Remove(Box<Session>),
 }
 
 pub struct Add {
@@ -323,6 +325,19 @@ impl App {
                 let unused = self.data.sessions.iter().all(|s| s.battery.as_ref() != Some(&b.id));
                 foot(ui, Some("Save"), unused, &self.problem)
             }
+            Form::Remove(s) => {
+                title(ui, "Remove this charge?");
+                let who =
+                    self.data.battery(s.battery.as_deref()).map_or("Unknown battery".into(), |b| format!("Battery {}, {}", b.no, label(b)));
+                ui.label(RichText::new(who).strong());
+                ui.label(format!("{}, {}, {}", when(s.started), s.program.as_deref().unwrap_or("no program"), duration(s.minutes)));
+                ui.label(format!("{:.0} mAh in, {:.0} mAh out, {}", s.charged, s.discharged, end(s).0));
+                if let Some(c) = s.capacity {
+                    ui.label(RichText::new(format!("It has measured the capacity: {c:.0} mAh. The battery loses this result.")).color(RED));
+                }
+                ui.label(RichText::new("It can be put back from History > Removed.").color(dim(ui)));
+                foot(ui, Some("Remove"), false, &self.problem)
+            }
             Form::Types => {
                 title(ui, "Types");
                 ui.label(RichText::new("A type is described once. All batteries of it share the description.").color(dim(ui)));
@@ -361,6 +376,13 @@ impl App {
 
     fn save(&mut self, form: Form) -> Form {
         match form {
+            Form::Remove(s) => {
+                if self.act(|x| x.remove_session(&s.id, true)).is_none() {
+                    return Form::Remove(s);
+                }
+                (self.undo, self.session) = (Some(*s), None);
+                Form::None
+            }
             Form::Add(a) => {
                 let done = self.act(|s| {
                     let model = if a.model.is_empty() { s.save_model(&a.new)? } else { a.model.clone() };

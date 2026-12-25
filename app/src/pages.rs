@@ -28,7 +28,7 @@ pub fn tech(t: &str) -> &str {
     }
 }
 
-fn end(s: &Session) -> (&'static str, Option<Color32>) {
+pub fn end(s: &Session) -> (&'static str, Option<Color32>) {
     match (s.error, &*s.mode, s.ended) {
         (true, _, _) => ("refused", Some(RED)),
         (_, "Ready", None) => ("finished, still in", Some(GREEN)),
@@ -493,9 +493,8 @@ impl App {
                     if !removed
                         && !in_charger
                         && ui.button("Remove").on_hover_text("Takes this charge out of the history, a test for example.").clicked()
-                        && self.act(|x| x.remove_session(&s.id, true)).is_some()
                     {
-                        (self.undo, self.session) = (Some(s.clone()), None);
+                        self.form = Form::Remove(Box::new(s.clone()));
                     }
                     if ui.button(if who.is_some() { "Wrong battery?" } else { "Which battery?" }).clicked() {
                         self.form = Form::Pick { session: s.id.clone(), slot: s.slot.clone(), find: String::new() };
