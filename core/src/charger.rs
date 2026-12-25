@@ -35,6 +35,10 @@ impl Slot {
     pub fn refused(&self) -> bool {
         self.mode == "Error" || self.program == "Error"
     }
+    /// Full, and topped up right now.
+    pub fn trickle(&self) -> bool {
+        self.program == "Trickle"
+    }
     pub fn finished(&self) -> bool {
         matches!(self.mode, "Ready" | "Error")
     }
@@ -70,7 +74,8 @@ pub fn parse(p: &[u8]) -> Option<State> {
                 occupied: d[0] == 1 || d[1] != 0,
                 running: d[0] == 1,
                 program: PROGRAMS.get(d[1] as usize)?,
-                mode: MODES.get(d[2] as usize)?,
+                // the charger tops up a full battery from time to time; its numbers stay those of the finished program
+                mode: if PROGRAMS.get(d[1] as usize) == Some(&"Trickle") { "Ready" } else { MODES.get(d[2] as usize)? },
                 minutes: short(4).into(),
                 volts: f64::from(millivolts) / 1000.0,
                 amps: f64::from(milliamps.unsigned_abs()) / 1000.0,
@@ -80,6 +85,19 @@ pub fn parse(p: &[u8]) -> Option<State> {
         })
         .collect::<Option<Vec<_>>>()?;
     Some(State { firmware: (p[7], p[8]), chemistry: if p[9] == 1 { "NiZn" } else { "NiMH" }, hot: p[10] != 0, slots })
+}
+
+/// The settings the manual recommends, in mA: ADJ-CHA for charging (half the capacity, or the next lower step) and ADJ-DIS
+/// for discharging (a fifth, or the nearest step). None where the charger chooses by itself.
+pub fn settings(size: &str, tech: &str, rated: i64) -> (Option<i64>, Option<i64>) {
+    if size == "9V" {
+        return (None, None);
+    }
+    let nizn = tech == "NiZn";
+    let steps: &[i64] = if nizn { &[200, 400, 600] } else { &[150, 300, 450, 600] };
+    let discharge = steps.iter().copied().min_by_key(|s| (s * 5 - rated).abs());
+    let charge = [2000, 1500, 1000, 500].into_iter().find(|s| s * 2 <= rated).unwrap_or(500);
+    ((!nizn).then_some(charge), discharge)
 }
 
 /// Cuts the byte stream into packets.
@@ -162,6 +180,15 @@ mod tests {
     fn full_battery_is_still_in() {
         let s = parse(&packet(&[("1", false, "Charge", "Ready", 56, 1.443, 0.0, 1427.23, 0.0)])).unwrap();
         assert_eq!((s.slots[0].occupied, s.slots[0].running), (true, false));
+    }
+
+    #[test]
+    fn settings_as_in_the_manual() {
+        assert_eq!(settings("AA", "NiMH", 1000), (Some(500), Some(150)));
+        assert_eq!(settings("AA", "NiMH", 2700), (Some(1000), Some(600)));
+        assert_eq!(settings("AAA", "NiMH", 800), (Some(500), Some(150)));
+        assert_eq!(settings("AA", "NiZn", 1600), (None, Some(400)));
+        assert_eq!(settings("9V", "NiMH", 200), (None, None));
     }
 
     #[test]

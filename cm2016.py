@@ -31,7 +31,9 @@ def parse(p):
                 or not 0 <= charged < 5_000_000 or not 0 <= discharged < 5_000_000:
             return None
         # the first byte only says that a program is running: it is 0 when the battery is full, refused, or only just put in
-        slots.append({"slot": name, "in": bool(d[0]) or d[1] != 0, "running": bool(d[0]), "program": PROGRAMS[d[1]], "mode": MODES[d[2]], "minutes": minutes,
+        slots.append({"slot": name, "in": bool(d[0]) or d[1] != 0, "running": bool(d[0]), "program": PROGRAMS[d[1]],
+                      # the charger tops up a full battery from time to time; its numbers stay those of the finished program
+                      "mode": "Ready" if PROGRAMS[d[1]] == "Trickle" else MODES[d[2]], "minutes": minutes,
                       "v": mv / 1000, "a": abs(ma) / 1000, "charged": charged / 100, "discharged": discharged / 100})
     return {"firmware": "%d.%d" % (p[7], p[8]), "chemistry": "NiZn" if p[9] else "NiMH", "hot": bool(p[10]), "slots": slots}
 

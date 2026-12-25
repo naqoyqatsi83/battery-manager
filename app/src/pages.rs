@@ -2,7 +2,7 @@
 use crate::draw::{self, BLUE, GREEN, ORANGE, RED, bar, card, dim, duration, health, strong_button, when};
 use crate::forms::Form;
 use crate::{App, Page};
-use battery_core::charger::{SLOTS, Slot, State};
+use battery_core::charger::{SLOTS, Slot, State, settings};
 use battery_core::port::Cable;
 use battery_core::store::{Battery, Session, warning};
 use eframe::egui::{self, Align, Color32, Layout, RichText, Sense, Ui, pos2, vec2};
@@ -196,7 +196,7 @@ impl App {
                         }
                         None => draw::battery(ui, area, 0.0, GREEN, block, 0.0),
                     }
-                    if cur.is_some_and(|c| c.mode == "Ready") {
+                    if look.as_ref().is_some_and(|l| l.0 == 1.0) {
                         tick(ui, area);
                     }
                     ui.vertical(|ui| {
@@ -207,9 +207,14 @@ impl App {
                         };
                         match &b {
                             Some(b) => {
-                                ui.label(RichText::new(b.no.to_string()).size(22.0).strong());
-                                let text = if b.place.is_empty() { label(b) } else { b.place.clone() };
-                                ui.add(egui::Label::new(RichText::new(text).small().color(dim(ui))).truncate()).on_hover_text(label(b));
+                                ui.horizontal(|ui| {
+                                    ui.spacing_mut().interact_size.y = 24.0;
+                                    ui.label(RichText::new(b.no.to_string()).size(22.0).strong());
+                                    if !b.place.is_empty() {
+                                        small_tag(ui, &b.place);
+                                    }
+                                });
+                                ui.add(egui::Label::new(RichText::new(label(b)).small().color(dim(ui))).truncate());
                             }
                             None => {
                                 // on its own line: the store must be free again when the button wants to change something
@@ -240,6 +245,9 @@ impl App {
                         let out = cur.mode == "Discharging";
                         ui.label(RichText::new(format!("{:.0} mAh", if out { cur.discharged } else { cur.charged })).size(18.0));
                         ui.label(RichText::new(word).color(color));
+                        if live.is_some_and(Slot::trickle) {
+                            ui.label(RichText::new("being topped up").small().color(dim(ui)));
+                        }
                         if let Some(s) = live {
                             ui.label(RichText::new(format!("{:.2} V, {:.2} A", s.volts, s.amps)).small().color(dim(ui)));
                         }
@@ -294,13 +302,11 @@ impl App {
                     return;
                 }
                 let done = lines.iter().all(|l| matches!(&*l.1.mode, "Ready" | "Error"));
-                ui.label(
-                    RichText::new(if done { "Everything is ready" } else { "What is ready when" }).size(18.0).strong().color(if done {
-                        GREEN
-                    } else {
-                        ui.visuals().text_color()
-                    }),
-                );
+                ui.label(RichText::new(if done { "All ready" } else { "Progress" }).size(18.0).strong().color(if done {
+                    GREEN
+                } else {
+                    ui.visuals().text_color()
+                }));
                 for (n, s, text, color) in lines {
                     ui.horizontal(|ui| {
                         let no = self.data.battery(s.battery.as_deref()).map_or(format!("slot {n}"), |b| b.no.to_string());
@@ -323,9 +329,15 @@ impl App {
         match &*s.mode {
             "Ready" => match s.capacity {
                 Some(c) => (format!("ready, holds {c:.0} mAh"), GREEN),
+                None if s.program.as_deref() == Some("Discharge") => {
+                    (format!("discharged, {:.0} mAh were left in it", s.discharged), ORANGE)
+                }
                 None => ("ready".into(), GREEN),
             },
             "Error" => ("refused, take it out!".into(), RED),
+            "Charging" if s.program.as_deref() == Some("Alive") && s.capacity.is_some() => {
+                (format!("measured {:.0} mAh, charging", s.capacity.unwrap_or_default()), BLUE)
+            }
             "Charging" if measuring && s.capacity.is_none() => ("charging, then it is measured".into(), BLUE),
             "Charging" => {
                 let left = capacity.map(|c| c * 1.12 - s.charged);
@@ -355,6 +367,7 @@ impl App {
     fn look(&self, s: &Session, b: Option<&Battery>) -> (f32, Color32, f32, String) {
         let capacity = b.map_or(2000.0, |b| self.data.capacities.get(&b.id).copied().unwrap_or(b.model.rated as f64));
         match &*s.mode {
+            "Ready" if s.program.as_deref() == Some("Discharge") => (0.06, ORANGE, 0.0, "empty".into()),
             "Ready" => (1.0, GREEN, 0.0, "full".into()),
             "Discharging" => ((1.0 - s.discharged / capacity).clamp(0.05, 1.0) as f32, ORANGE, -1.0, "discharging".into()),
             "Error" => (0.0, RED, 0.0, "refused".into()),
@@ -547,6 +560,11 @@ impl App {
                     };
                     row("Charges", &format!("{}, {:.1} Ah altogether", count(&b, sessions.len()), into / 1000.0));
                     row("When added", if b.fresh { "brand new" } else { "used before" });
+                    let ma = |x: Option<i64>| x.map_or("automatic".into(), |x| format!("{x} mA"));
+                    let (charge, discharge) = settings(&b.model.size, &b.model.tech, b.model.rated);
+                    if b.model.size != "9V" && b.model.tech != "Li-ion" {
+                        row("For CYCLE", &format!("ADJ-CHA {}, ADJ-DIS {}", ma(charge), ma(discharge)));
+                    }
                     row("Bought", &b.bought);
                     row("Note", &b.note);
                 });
@@ -802,4 +820,16 @@ fn tag(ui: &mut Ui, text: &str, color: Color32) {
         .corner_radius(8)
         .inner_margin(egui::Margin::symmetric(10, 4))
         .show(ui, |ui| ui.label(text));
+}
+
+/// The same inside a slot, where there is little room.
+fn small_tag(ui: &mut Ui, text: &str) {
+    egui::Frame::new()
+        .fill(BLUE.gamma_multiply(0.25))
+        .stroke(egui::Stroke::new(1.0, BLUE))
+        .corner_radius(6)
+        .inner_margin(egui::Margin::symmetric(6, 2))
+        .show(ui, |ui| {
+            ui.add(egui::Label::new(RichText::new(text).small()).truncate()).on_hover_text(text);
+        });
 }

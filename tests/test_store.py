@@ -105,6 +105,15 @@ class Sessions(unittest.TestCase):
         c.say(2)
         self.assertIsNotNone(c.s.sessions()[0]["ended"])
 
+    def test_trickle_is_not_another_battery(self):
+        c = Charger()
+        c.say(5, _1=("Charge", "Charging", 56, 1.466, 0.512, 1418.69, 0))
+        c.s.packet(c.t, self.not_running("1", "Charge", "Ready", 56, 1.443, 0, 1427.23, 0))
+        c.t += 7200
+        c.say(60, _1=("Trickle", "Charging", 56, 1.40, 0.05, 1427.23, 0))
+        [s] = c.s.sessions()
+        self.assertEqual((s["program"], s["mode"], s["charged"], s["ended"]), ("Charge", "Ready", 1427.23, None))
+
     def test_next_battery_in_the_slot_of_a_full_one(self):
         c = Charger()
         c.s.packet(c.t, self.not_running("1", "Charge", "Ready", 56, 1.443, 0, 1427.23, 0))

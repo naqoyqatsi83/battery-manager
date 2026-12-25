@@ -59,6 +59,17 @@ fn in_full_and_out() {
 }
 
 #[test]
+fn trickle_is_not_another_battery() {
+    let mut c = Charger::new();
+    c.say(5, &[("1", true, "Charge", "Charging", 56, 1.466, 0.512, 1418.69, 0.0)]);
+    c.say(5, &[("1", false, "Charge", "Ready", 56, 1.443, 0.0, 1427.23, 0.0)]);
+    c.t += 7200.0;
+    c.say(60, &[("1", true, "Trickle", "Charging", 56, 1.40, 0.05, 1427.23, 0.0)]);
+    let s = c.s.sessions(None).unwrap();
+    assert_eq!((s.len(), s[0].program.as_deref(), &*s[0].mode, s[0].charged, s[0].ended), (1, Some("Charge"), "Ready", 1427.23, None));
+}
+
+#[test]
 fn next_battery_in_the_slot_of_a_full_one() {
     let mut c = Charger::new();
     c.say(3, &[("1", false, "Charge", "Ready", 56, 1.443, 0.0, 1427.23, 0.0)]);
