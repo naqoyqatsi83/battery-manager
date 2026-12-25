@@ -190,6 +190,7 @@ pub fn record(dir: PathBuf) -> Result<()> {
     run(&s, listen);
     run(&s, folder);
     run(&s, phone);
+    run(&s, pairing);
     let (since, file, mut others) = (now(), dir.join("live.json"), 0);
     println!("recording");
     loop {
@@ -340,44 +341,66 @@ fn save_key(s: &Shared, key: &pair::Key) -> std::io::Result<()> {
 }
 
 /// Looks for the phone and stays connected to it. A phone that is asleep is woken by every question, so there are few of
-/// them: its last address now and then, the whole network seldom, except while the QR code is shown.
+/// them: its last address now and then, the whole network seldom.
 fn phone(s: &Shared) {
-    let last_address = || s.store().setting("phone_address").ok().flatten().and_then(|a| a.parse::<Ipv4Addr>().ok());
     let mut searched = None::<Instant>;
     loop {
-        let offer = offer(s);
-        let Some(key) = offer.clone().or_else(|| load_key(s)) else {
-            std::thread::sleep(Duration::from_secs(1));
-            continue;
-        };
-        let mut here = last_address().map_or_else(Vec::new, |a| find::ask(&[a], 1).unwrap_or_default());
-        let wait = Duration::from_secs(if offer.is_some() { 0 } else { 300 });
-        if here.is_empty() && searched.is_none_or(|t| t.elapsed() >= wait) {
-            here = find::search().unwrap_or_default();
-            searched = Some(Instant::now());
-        }
-        for p in here {
-            let Ok(t) = pair::talk(p, &key, "Battery manager on the computer") else { continue };
-            if offer.is_some() {
-                if let Err(e) = save_key(s, &key) {
-                    eprintln!("the key can't be saved: {e}");
-                    continue;
-                }
-                let _ = s.set_offer(None);
-                s.live().phone.paired = true;
+        if let Some(key) = load_key(s) {
+            let mut here = address(s).map_or_else(Vec::new, |a| find::ask(&[a], 1).unwrap_or_default());
+            if here.is_empty() && searched.is_none_or(|t| t.elapsed() >= Duration::from_secs(300)) {
+                here = find::search().unwrap_or_default();
+                searched = Some(Instant::now());
             }
-            let _ = s.store().set("phone_address", &p.to_string());
-            println!("the phone is there");
-            let end = hold(s, t);
-            s.live().phone.connected = false;
-            println!("the phone is gone: {}", end.err().map_or("another one is being paired".into(), |e| e.to_string()));
+            for p in here {
+                let Ok(t) = pair::talk(p, &key, NAME) else { continue };
+                let _ = s.store().set("phone_address", &p.to_string());
+                println!("the phone is there");
+                let end = hold(s, t, &key);
+                s.live().phone.connected = false;
+                println!("the phone is gone: {}", end.err().map_or("another one was paired".into(), |e| e.to_string()));
+            }
         }
-        // a new code must not wait
+        // a newly paired phone doesn't wait
+        let key = load_key(s);
         for _ in 0..15 {
-            if self::offer(s) != offer {
+            std::thread::sleep(Duration::from_secs(1));
+            if load_key(s) != key {
+                searched = None;
                 break;
             }
-            std::thread::sleep(Duration::from_secs(1));
+        }
+    }
+}
+
+const NAME: &str = "Battery manager on the computer";
+
+fn address(s: &Shared) -> Option<Ipv4Addr> {
+    s.store().setting("phone_address").ok()??.parse().ok()
+}
+
+/// While the QR code is shown: tries its key on every phone in the network. The phone paired so far stays connected until
+/// another one has really scanned the code.
+fn pairing(s: &Shared) {
+    loop {
+        std::thread::sleep(Duration::from_secs(1));
+        let Some(key) = offer(s) else { continue };
+        // the one that is connected has not scanned it, or it wouldn't be connected any more
+        let connected = address(s).filter(|_| s.live().phone.connected);
+        let mut here = find::search().unwrap_or_default();
+        here.retain(|p| Some(*p) != connected);
+        for p in here {
+            // only a try: `phone` makes the lasting connection
+            if pair::talk(p, &key, NAME).is_err() {
+                continue;
+            }
+            if let Err(e) = save_key(s, &key).map_err(Into::into).and_then(|_| s.store().set("phone_address", &p.to_string())) {
+                eprintln!("the pairing can't be saved: {e}");
+                continue;
+            }
+            println!("a phone was paired");
+            let _ = s.set_offer(None);
+            s.live().phone.paired = true;
+            break;
         }
     }
 }
@@ -386,12 +409,12 @@ const SIGN_OF_LIFE: Duration = Duration::from_secs(300);
 
 /// As long as the connection lasts: collects scans, asks for one when nobody knows what is in the charger, and tells when all
 /// is ready. The phone shows every question only once, by its key.
-fn hold(s: &Shared, mut t: pair::Talk) -> std::io::Result<()> {
+fn hold(s: &Shared, mut t: pair::Talk, key: &pair::Key) -> std::io::Result<()> {
     let (mut heard, mut spoken) = (Instant::now(), Instant::now());
     let (mut asked, mut told) = (None, None);
     t.send("notes")?;
     loop {
-        if offer(s).is_some() {
+        if load_key(s).as_ref() != Some(key) {
             return Ok(());
         }
         let (ask, ready) = {
