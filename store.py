@@ -8,7 +8,7 @@ SCHEMA = """
 CREATE TABLE IF NOT EXISTS model(id INTEGER PRIMARY KEY, vendor TEXT NOT NULL, name TEXT NOT NULL DEFAULT '', size TEXT NOT NULL,
   tech TEXT NOT NULL, rated INTEGER NOT NULL, UNIQUE(vendor, name, size, tech, rated));
 CREATE TABLE IF NOT EXISTS battery(no INTEGER PRIMARY KEY, model INTEGER NOT NULL REFERENCES model(id), bought TEXT NOT NULL DEFAULT '',
-  note TEXT NOT NULL DEFAULT '', retired INTEGER NOT NULL DEFAULT 0);
+  note TEXT NOT NULL DEFAULT '', retired INTEGER NOT NULL DEFAULT 0, fresh INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS session(id INTEGER PRIMARY KEY, slot TEXT NOT NULL, battery INTEGER REFERENCES battery(no), started REAL NOT NULL,
   seen REAL NOT NULL, ended REAL, chemistry TEXT, program TEXT, mode TEXT, minutes INTEGER, charged REAL NOT NULL DEFAULT 0,
   discharged REAL NOT NULL DEFAULT 0, capacity REAL, error INTEGER NOT NULL DEFAULT 0);
@@ -38,6 +38,8 @@ class Store:
             if self.db.execute("SELECT 1 FROM battery").fetchone():
                 raise SystemExit("This database is from the first version and has batteries in it; it can't be converted.")
             self.db.execute("DROP TABLE battery")
+        elif old and "fresh" not in old:     # brand new when it was added; 0: it has a past that nobody recorded
+            self.db.execute("ALTER TABLE battery ADD COLUMN fresh INTEGER NOT NULL DEFAULT 0")
         self.db.executescript(SCHEMA)
         self.db.commit()
         self.open = {}           # slot -> session row as a dict
@@ -208,7 +210,7 @@ class Store:
                 raise ValueError("no such type")
             return id
 
-    def add(self, model, count, first=None, bought="", note=""):
+    def add(self, model, count, first=None, bought="", note="", fresh=False):
         """New batteries of one type, numbered one after the other. All of them or none."""
         with self.lock:
             if not self.rows("SELECT 1 FROM model WHERE id=?", model):
@@ -218,17 +220,17 @@ class Store:
             if new[-1] > 9999 or self.rows("SELECT no FROM battery WHERE no BETWEEN ? AND ?", first, new[-1]):
                 raise ValueError("number taken")
             for no in new:
-                self.db.execute("INSERT INTO battery(no, model, bought, note) VALUES(?,?,?,?)", (no, model, bought, note))
+                self.db.execute("INSERT INTO battery(no, model, bought, note, fresh) VALUES(?,?,?,?,?)", (no, model, bought, note, int(fresh)))
             self.db.commit()
             return new
 
     def next_number(self):
         return self.rows("SELECT coalesce(max(no), 0) + 1 n FROM battery")[0]["n"]
 
-    def save_battery(self, no, model, bought, note, retired):
+    def save_battery(self, no, model, bought, note, retired, fresh):
         with self.lock:
             if not self.rows("SELECT 1 FROM model WHERE id=?", model) or not self.run(
-                    "UPDATE battery SET model=?, bought=?, note=?, retired=? WHERE no=?", model, bought, note, retired, no).rowcount:
+                    "UPDATE battery SET model=?, bought=?, note=?, retired=?, fresh=? WHERE no=?", model, bought, note, retired, fresh, no).rowcount:
                 raise ValueError("no such battery or type")
 
     def renumber(self, old, new):

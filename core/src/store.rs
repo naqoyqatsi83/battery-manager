@@ -66,6 +66,9 @@ pub struct Battery {
     pub model: Model,
     pub bought: String,
     pub note: String,
+    /// Brand new when it was added. Otherwise it has a past that nobody recorded: that can explain a low capacity, and the
+    /// number of charges is only "at least".
+    pub fresh: bool,
     pub retired: bool,
 }
 
@@ -474,6 +477,7 @@ impl Store {
                     model: models.get(b.get("model")?.as_str()?)?.clone(),
                     bought: text("bought"),
                     note: text("note"),
+                    fresh: b.get("fresh") == Some(&Value::Bool(true)),
                     retired: b.get("retired") == Some(&Value::Bool(true)),
                 })
             })
@@ -493,7 +497,7 @@ impl Store {
     }
 
     /// New batteries of one type, numbered one after the other. All of them or none.
-    pub fn add(&mut self, model: &str, count: i64, first: i64, bought: &str, note: &str) -> Result<Vec<Battery>> {
+    pub fn add(&mut self, model: &str, count: i64, first: i64, fresh: bool, bought: &str, note: &str) -> Result<Vec<Battery>> {
         if self.models()?.iter().all(|m| m.id != model) {
             return Err("no such type".into());
         }
@@ -505,7 +509,7 @@ impl Store {
             let mut ids = Vec::new();
             for no in numbers {
                 let id = random_id()?;
-                s.put("battery", &id, json!({"no": no, "model": model, "bought": bought, "note": note, "retired": false}))?;
+                s.put("battery", &id, json!({"no": no, "model": model, "bought": bought, "note": note, "fresh": fresh, "retired": false}))?;
                 ids.push(id);
             }
             Ok(ids)
@@ -522,7 +526,7 @@ impl Store {
         if self.models()?.iter().all(|m| m.id != b.model.id) {
             return Err("no such type".into());
         }
-        let data = json!({"no": b.no, "model": b.model.id, "bought": b.bought, "note": b.note, "retired": b.retired});
+        let data = json!({"no": b.no, "model": b.model.id, "bought": b.bought, "note": b.note, "fresh": b.fresh, "retired": b.retired});
         self.together(|s| s.put("battery", &b.id, data))
     }
 
@@ -774,11 +778,13 @@ impl Store {
     /// Takes over the database of the Python version, only reading it. Doing it again, or on two computers, changes nothing.
     pub fn import_python(&mut self, path: &Path) -> Result<usize> {
         let old = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
-        let mut q = old.prepare("SELECT b.no, m.vendor, m.name, m.size, m.tech, m.rated, b.bought, b.note, b.retired FROM battery b JOIN model m ON m.id=b.model")?;
+        // added on 2026-12-25; before that nobody asked
+        let fresh = old.prepare("SELECT fresh FROM battery").map_or("0", |_| "b.fresh");
+        let mut q = old.prepare(&format!("SELECT b.no, m.vendor, m.name, m.size, m.tech, m.rated, b.bought, b.note, b.retired, {fresh} FROM battery b JOIN model m ON m.id=b.model"))?;
         let batteries = q
             .query_map([], |r| {
                 let m = Model { id: String::new(), vendor: r.get(1)?, name: r.get(2)?, size: r.get(3)?, tech: r.get(4)?, rated: r.get(5)? };
-                Ok((r.get::<_, i64>(0)?, m, r.get::<_, String>(6)?, r.get::<_, String>(7)?, r.get::<_, bool>(8)?))
+                Ok((r.get::<_, i64>(0)?, m, r.get::<_, String>(6)?, r.get::<_, String>(7)?, r.get::<_, bool>(8)?, r.get::<_, bool>(9)?))
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         let battery_id = |no: i64| id_of(&["python", "battery", &no.to_string()]);
@@ -786,11 +792,16 @@ impl Store {
         let put = |s: &Store, kind: &str, id: &str, data: Value| s.put_at(1, kind, id, data.as_object().expect("an object"));
         self.together(|s| {
             let have: HashSet<String> = s.facts("battery", None)?.into_keys().collect();
-            for (no, m, bought, note, retired) in batteries.iter().filter(|b| !have.contains(&battery_id(b.0))) {
+            for (no, m, bought, note, retired, fresh) in batteries.iter().filter(|b| !have.contains(&battery_id(b.0))) {
                 let model = id_of(&["model", &m.vendor, &m.name, &m.size, &m.tech, &m.rated.to_string()]);
                 let data = json!({"vendor": m.vendor, "name": m.name, "size": m.size, "tech": m.tech, "rated": m.rated, "deleted": false});
                 put(s, "model", &model, data)?;
-                put(s, "battery", &battery_id(*no), json!({"no": no, "model": model, "bought": bought, "note": note, "retired": retired}))?;
+                put(
+                    s,
+                    "battery",
+                    &battery_id(*no),
+                    json!({"no": no, "model": model, "bought": bought, "note": note, "fresh": fresh, "retired": retired}),
+                )?;
             }
             let mut q = old.prepare("SELECT * FROM session ORDER BY id")?;
             let mut rows = q.query([])?;

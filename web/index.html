@@ -61,7 +61,8 @@
   <section data-in="batteries">
     <div class="bar2"><button class="b main" id="add">+ Add batteries</button><input id="find" type="search" placeholder="Find: number, vendor, size ..." aria-label="Find a battery"><span class="dim" id="count"></span></div>
     <div class="panel scroll" style="margin-top:0"><table id="batteries"></table></div>
-    <p class="dim">Click a battery to edit it. Health comes from the charger's programs CYCLE and ALIVE; CHECK and DISCHARGE only tell what was left.</p>
+    <p class="dim">Click a battery to edit it. Health comes from the charger's programs CYCLE and ALIVE; CHECK and DISCHARGE only tell what was left.
+      A + behind the charges: the battery was used before it was added, so there were more.</p>
   </section>
 
   <section data-in="types">
@@ -87,6 +88,7 @@ const mah = (x) => (x == null ? "-" : x < 100 ? x.toFixed(1) : Math.round(x).toS
 const LOOK = { Charging: ["\u2191", ""], Discharging: ["\u2193", ""], Ready: ["\u2713", "good"], Error: ["!", "bad"], Waiting: ["\u2026", "dim"], Idle: ["", "dim"] };
 let open = null, battery = null, shown = 0, state = null, list = [], types = { models: [], next: 1, sizes: [], techs: [] };
 const TECH = { "NiMH": "NiMH", "NiMH LSD": "NiMH, ready to use", "NiCd": "NiCd", "NiZn": "NiZn (1.6 V)", "Li-ion": "Li-ion 1.5 V (USB)" };
+const CONDITION = [["", "used before"], ["new", "brand new"]];
 const VENDORS = ["Ansmann", "Camelion", "Duracell", "Energizer", "Eneloop", "Fujitsu", "GP", "IKEA", "Panasonic", "Sanyo", "Sony", "Varta", "Voltcraft"];
 const label = (m) => [m.vendor, m.name].filter(Boolean).join(" ");
 const long = (m) => `${label(m)}, ${m.size}, ${m.rated} mAh, ${TECH[m.tech]}`;
@@ -147,26 +149,26 @@ function addBatteries(slot) {
   const f = typeFields(), fresh = el("div", {}, f.box);
   const kind = select([...types.models.map((m) => [m.id, long(m)]), ["new", "+ a new type ..."]], types.models.length ? types.models.at(-1).id : "new");
   const count = el("input", { type: "number", min: 1, max: 100, value: 1, required: true }), first = el("input", { type: "number", min: 1, max: 9999, value: types.next, required: true });
-  const bought = el("input", { placeholder: "2026 or 2026-12", pattern: "\\d{4}(-(0[1-9]|1[0-2]))?" }), note = el("input", { maxLength: 80 });
+  const bought = el("input", { placeholder: "2026 or 2026-12", pattern: "\\d{4}(-(0[1-9]|1[0-2]))?" }), note = el("input", { maxLength: 80 }), fresh2 = select(CONDITION, "");
   const span = el("span", { className: "dim" }), upd = () => { const a = +first.value, n = +count.value; span.textContent = n > 1 ? `They get the numbers ${a} to ${a + n - 1}, one after the other.` : `It gets the number ${a}.`; };
   const flip = () => { fresh.hidden = kind.value !== "new"; for (const x of fresh.querySelectorAll("input,select")) x.disabled = fresh.hidden; };
   kind.onchange = flip; count.oninput = first.oninput = upd; flip(); upd();
   dialog(slot ? `New battery in slot ${slot.slot}` : "Add batteries", [el("div", { className: "fields", style: "margin-bottom:12px" }, field("Type", kind, "wide")), fresh,
-    el("div", { className: "fields", style: "margin-top:12px" }, slot ? null : field("How many", count), field(slot ? "Number on its sticker" : "Number on the first sticker", first), field("Bought (optional)", bought), field("Note (optional)", note, slot ? "wide" : "")), slot ? "" : el("p", {}, span)],
+    el("div", { className: "fields", style: "margin-top:12px" }, slot ? null : field("How many", count), field(slot ? "Number on its sticker" : "Number on the first sticker", first), field("Condition", fresh2), field("Bought (optional)", bought), field("Note (optional)", note, slot ? "" : "wide")), slot ? "" : el("p", {}, span)],
   { save: "Add", wrong: "One of the numbers is taken, or something is missing.", done: async () => {
     const model = kind.value === "new" ? (await post("api/model", { ...f.read(), id: null }))?.id : +kind.value;
     if (!model) return null;
-    const r = await post("api/add", { model, count: slot ? 1 : count.value, first: first.value, bought: bought.value, note: note.value });
+    const r = await post("api/add", { model, count: slot ? 1 : count.value, first: first.value, bought: bought.value, note: note.value, fresh: fresh2.value });
     if (r && slot) await post("api/assign", { session: slot.session, battery: r.numbers[0] });
     return r; } });
 }
 function editBattery(b) {
   const no = el("input", { type: "number", min: 1, max: 9999, required: true, value: b.no }), kind = select(types.models.map((m) => [m.id, long(m)]), b.model);
-  const bought = el("input", { value: b.bought, placeholder: "2026 or 2026-12", pattern: "\\d{4}(-(0[1-9]|1[0-2]))?" }), note = el("input", { maxLength: 80, value: b.note }), retired = el("input", { type: "checkbox", checked: !!b.retired });
+  const bought = el("input", { value: b.bought, placeholder: "2026 or 2026-12", pattern: "\\d{4}(-(0[1-9]|1[0-2]))?" }), note = el("input", { maxLength: 80, value: b.note }), fresh = select(CONDITION, b.fresh ? "new" : ""), retired = el("input", { type: "checkbox", checked: !!b.retired });
   const hist = el("button", { type: "button", className: "b", textContent: "History" }); hist.onclick = () => { $("dialog").close(); battery = b.no; tables(); tab("history"); };
-  dialog(`Battery ${b.no}`, [el("p", {}, health(b)), el("div", { className: "fields" }, field("Type", kind, "wide"), field("Number", no), field("Bought", bought), field("Note", note, "wide"), field("", retired, "check wide"))],
+  dialog(`Battery ${b.no}`, [el("p", {}, health(b)), el("div", { className: "fields" }, field("Type", kind, "wide"), field("Number", no), field("Bought", bought), field("When added", fresh), field("Note", note), field("", retired, "check wide"))],
     { left: [hist, ...(b.sessions ? [] : [remover("battery", b.no, `Delete battery ${b.no}?`)])], save: "Save", wrong: "That number is taken.",
-      done: () => post("api/battery", { no: b.no, new: no.value, model: +kind.value, bought: bought.value, note: note.value, retired: retired.checked }) });
+      done: () => post("api/battery", { no: b.no, new: no.value, model: +kind.value, bought: bought.value, note: note.value, retired: retired.checked, fresh: fresh.value }) });
   retired.after(" Retired: worn out or gone, but its history stays");
 }
 function choose(s) {
@@ -268,8 +270,8 @@ async function tables() {
   let h; [list, types, h] = await Promise.all([get("api/batteries"), get("api/models"), get(`api/sessions${battery ? `?battery=${battery}` : ""}`)]);
   const seen = list.filter((b) => hit(b, $("find").value));
   $("count").textContent = seen.length === list.length ? `${list.length} batteries` : `${seen.length} of ${list.length}`;
-  $("batteries").replaceChildren(head(">No.", "Type", "Size", "Technology", ">Rated", "Health", ">Times in", "Last", "Note"), ...(seen.length ? seen.map((x) => {
-    const tr = el("tr", { className: "go" + (x.retired ? " dim" : "") }, cell(String(x.no), 1), cell(label(x) + (x.retired ? " (retired)" : "")), cell(x.size), cell(x.tech === "Li-ion" ? el("b", { className: "bad", textContent: TECH[x.tech] }) : TECH[x.tech]), cell(`${x.rated} mAh`, 1), cell(health(x)), cell(String(x.sessions), 1), cell(x.last ? when(x.last) : "-"), cell([x.bought, x.note].filter(Boolean).join(", ")));
+  $("batteries").replaceChildren(head(">No.", "Type", "Size", "Technology", ">Rated", "Health", ">Charges", "Last", "Note"), ...(seen.length ? seen.map((x) => {
+    const tr = el("tr", { className: "go" + (x.retired ? " dim" : "") }, cell(String(x.no), 1), cell(label(x) + (x.retired ? " (retired)" : "")), cell(x.size), cell(x.tech === "Li-ion" ? el("b", { className: "bad", textContent: TECH[x.tech] }) : TECH[x.tech]), cell(`${x.rated} mAh`, 1), cell(health(x)), cell(x.fresh ? String(x.sessions) : `${x.sessions}+`, 1), cell(x.last ? when(x.last) : "-"), cell([x.bought, x.note].filter(Boolean).join(", ")));
     tr.onclick = () => editBattery(x); return tr; }) : [el("tr", {}, Object.assign(el("td", { className: "dim", colSpan: 9 }), { textContent: list.length ? "Nothing found." : "None yet. Add some, or give the battery in a slot a name." }))]));
   $("types").replaceChildren(head("Vendor", "Name", "Size", "Technology", ">Capacity", ">Batteries"), ...types.models.map((m) => {
     const tr = el("tr", { className: "go" }, cell(m.vendor), cell(m.name || "-"), cell(m.size), cell(TECH[m.tech]), cell(`${m.rated} mAh`, 1), cell(String(m.batteries), 1)); tr.onclick = () => editType(m); return tr; }));

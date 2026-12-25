@@ -244,6 +244,13 @@ class Batteries(unittest.TestCase):
         self.c.say(3)
         self.assertEqual(self.s.guess, {})
 
+    def test_new_or_used(self):
+        self.s.add(self.m, 1)
+        self.s.add(self.m, 1, fresh=True)
+        self.assertEqual([b["fresh"] for b in self.s.batteries()], [0, 1])
+        self.s.save_battery(1, self.m, "", "", 0, 1)
+        self.assertEqual([b["fresh"] for b in self.s.batteries()], [1, 1])
+
     def test_numbers_are_not_taken_twice(self):
         self.s.add(self.m, 1, first=5)
         self.assertRaises(ValueError, self.s.add, self.m, 3, 4)

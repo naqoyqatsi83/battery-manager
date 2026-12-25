@@ -23,7 +23,7 @@ impl Charger {
     }
     fn batteries(&mut self, n: i64) -> Vec<Battery> {
         let m = self.s.save_model(&model("AA", "NiMH", 2000)).unwrap();
-        self.s.add(&m, n, 1, "", "").unwrap()
+        self.s.add(&m, n, 1, true, "", "").unwrap()
     }
     /// slot -> number
     fn there(&self) -> Vec<(String, Option<i64>)> {
@@ -160,7 +160,7 @@ fn scan_with_a_9_volt_block() {
     let mut c = Charger::new();
     c.batteries(2);
     let m = c.s.save_model(&model("9V", "NiMH", 200)).unwrap();
-    c.s.add(&m, 1, 3, "", "").unwrap();
+    c.s.add(&m, 1, 3, false, "", "").unwrap();
     c.say(3, &[charging("2"), charging("3"), charging("A")]);
     c.s.scan(11, c.t, &[3, 2, 1]).unwrap();
     assert_eq!(c.there(), slots(&[("2", Some(2)), ("3", Some(1)), ("A", Some(3))]));
@@ -195,8 +195,8 @@ fn numbers_types_and_mistakes() {
     let m = c.s.save_model(&model("AA", "NiMH LSD", 2000)).unwrap();
     assert_eq!(c.s.save_model(&model("AA", "NiMH LSD", 2000)).unwrap(), m);
     assert!(c.s.save_model(&model("AA", "Alkaline", 2000)).is_err());
-    let mut b = c.s.add(&m, 2, 4601, " ", "").unwrap();
-    assert!(c.s.add(&m, 3, 4600, "", "").is_err());
+    let mut b = c.s.add(&m, 2, 4601, false, " ", "").unwrap();
+    assert!(c.s.add(&m, 3, 4600, false, "", "").is_err());
     assert_eq!(c.s.batteries().unwrap().len(), 2);
     c.say(3, &[charging("1")]);
     let id = c.s.open_sessions()["1"].id.clone();
@@ -219,6 +219,7 @@ fn warnings() {
         model: model(size, tech, 1000),
         bought: String::new(),
         note: String::new(),
+        fresh: false,
         retired: false,
     };
     let w = |slot, size, tech, chemistry| warning(slot, &b(size, tech), chemistry).map(|w| w.dangerous);

@@ -23,7 +23,7 @@ try {
   check("three slots ask which battery", await until(`document.querySelectorAll(".who.ask").length === 3`), await ev(`document.body.innerText`));
 
   await click("Batteries"); check("one tab at a time", (await ev(`[...document.querySelectorAll("[data-in]")].filter((x) => x.offsetHeight).map((x) => x.dataset.in).join()`)) === "batteries");
-  await click("+ Add"); await fill("Vendor", "Acme"); await fill("Name", "Ready"); await fill("Capacity", 2100); await fill("Technology", "NiMH LSD"); await fill("How many", 3); await fill("Number on the first", 4602);
+  await click("+ Add"); await fill("Vendor", "Acme"); await fill("Name", "Ready"); await fill("Capacity", 2100); await fill("Technology", "NiMH LSD"); await fill("How many", 3); await fill("Number on the first", 4602); await fill("Condition", "new");
   await shot("add"); check("three batteries of a new type", (await save()) && await until(`document.querySelectorAll("#batteries tr.go").length === 3`), await ev(`${D}.innerText`));
   await click("+ Add"); await fill("Number on the first", 4604); await ev(`${D}.querySelector("form").requestSubmit()`);
   check("a taken number is refused", await until(`${D}.querySelector(".bad").textContent.includes("taken")`)); await click("Cancel", D);
@@ -37,6 +37,7 @@ try {
   await click("Batteries"); await ev(`[...document.querySelectorAll("#batteries tr.go")].find((r) => r.textContent.startsWith("4603")).click()`);
   await fill("Number", 12); await fill("Bought", "2026-12"); await fill("Note", "remote control"); await shot("edit"); await save();
   check("edited, with a new number", await until(`[...document.querySelectorAll("#batteries tr.go")].some((r) => r.textContent.startsWith("12") && r.textContent.includes("2026-12, remote control"))`), await ev(`document.querySelector("#batteries").innerText`)); await shot("batteries");
+  check("new and used are told apart", await ev(`(() => { const c = [...document.querySelectorAll("#batteries tr.go")].map((r) => r.cells[6].textContent); return c.includes("1") && c.includes("1+"); })()`), await ev(`document.querySelector("#batteries").innerText`));
   await ev(`(() => { const f = document.querySelector("#find"); f.value = "acme 46"; f.oninput(); })()`); check("find", await until(`document.querySelectorAll("#batteries tr.go").length === 2`));
   await click("Types"); check("two types", (await ev(`document.querySelectorAll("#types tr.go").length`)) === 2); await shot("types");
   await click("History"); check("history", (await ev(`document.querySelectorAll("#history tr.go").length`)) === 3);

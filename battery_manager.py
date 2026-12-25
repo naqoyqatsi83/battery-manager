@@ -122,9 +122,9 @@ def handler(app):
                 elif self.path == "/api/model":
                     out["id"] = app.store.save_model(number("id", 10 ** 9), text("vendor"), text("name"), d["size"], d["tech"], number("rated", 20000))
                 elif self.path == "/api/add":
-                    out["numbers"] = app.store.add(int(d["model"]), number("count", 100) or 1, number("first", 9999), bought, text("note"))
+                    out["numbers"] = app.store.add(int(d["model"]), number("count", 100) or 1, number("first", 9999), bought, text("note"), bool(d.get("fresh")))
                 elif self.path == "/api/battery":
-                    app.store.save_battery(int(d["no"]), int(d["model"]), bought, text("note"), int(bool(d.get("retired"))))
+                    app.store.save_battery(int(d["no"]), int(d["model"]), bought, text("note"), int(bool(d.get("retired"))), int(bool(d.get("fresh"))))
                     if number("new", 9999) not in (None, int(d["no"])):
                         app.store.renumber(int(d["no"]), int(d["new"]))
                 elif self.path in ("/api/delete/battery", "/api/delete/model"):
