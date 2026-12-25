@@ -132,6 +132,43 @@ fn refused() {
 }
 
 #[test]
+fn asks_when_nobody_knows_the_battery() {
+    let mut c = Charger::new();
+    c.batteries(3);
+    c.say(20, &[charging("1")]);
+    c.say(30, &[charging("1"), charging("2")]);
+    // still being filled
+    assert_eq!(c.s.question(c.t), None);
+    c.say(20, &[charging("1"), charging("2")]);
+    let (key, slots) = c.s.question(c.t).unwrap();
+    assert_eq!(slots, ["1", "2"]);
+    c.s.scan(11, c.t, &[1, 2]).unwrap();
+    assert_eq!(c.s.question(c.t), None);
+    // only taking one out is no question, a pushed neighbour is one
+    c.say(60, &[charging("1")]);
+    assert_eq!(c.s.question(c.t), None);
+    c.say(2, &[]);
+    c.say(60, &[charging("1")]);
+    let (other, slots) = c.s.question(c.t).unwrap();
+    assert!(slots == ["1"] && other != key);
+}
+
+#[test]
+fn says_when_all_is_ready() {
+    let mut c = Charger::new();
+    c.batteries(2);
+    let ready = ("1", false, "Charge", "Ready", 60, 1.44, 0.0, 1400.0, 0.0);
+    c.say(3, &[charging("1"), ("2", true, "Cycle", "Discharging", 60, 1.0, 0.2, 0.0, 1900.0)]);
+    c.s.scan(11, c.t, &[1, 2]).unwrap();
+    c.say(3, &[ready, ("2", true, "Cycle", "Charging", 90, 1.4, 1.0, 100.0, 1900.0)]);
+    assert_eq!(c.s.all_ready().unwrap(), None);
+    c.say(3, &[ready, ("2", false, "Cycle", "Ready", 200, 1.4, 0.0, 2100.0, 1900.0)]);
+    assert_eq!(c.s.all_ready().unwrap().unwrap().1, "1, 2 holds 1900 mAh");
+    c.say(3, &[]);
+    assert_eq!(c.s.all_ready().unwrap(), None);
+}
+
+#[test]
 fn scan_fills_the_slots_in_order() {
     let mut c = Charger::new();
     let b = c.batteries(5);

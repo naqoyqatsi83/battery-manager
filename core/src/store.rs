@@ -29,6 +29,8 @@ const BACK: f64 = 60.0;
 const SIMILAR: f64 = 0.05;
 /// A scan that doesn't fit yet is tried again for this long: the charger may only just have woken up.
 const RETRY: f64 = 600.0;
+/// So long a new battery may be without a name before somebody is asked: time to put in the others, or to scan unasked.
+const PATIENCE: f64 = 40.0;
 /// The charger can notice a battery this much later than the phone.
 const LATE: f64 = 90.0;
 
@@ -831,6 +833,38 @@ impl Store {
         let sql = "SELECT id, time, batteries, problem FROM scan ORDER BY time DESC, id DESC LIMIT 1";
         let r = self.db.query_row(sql, [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get::<_, Option<String>>(3)?))).optional()?;
         Ok(r.and_then(|(id, time, batteries, problem)| Some((id, time, batteries, problem?))))
+    }
+
+    /// The slots with batteries nobody knows, once nothing has changed for a while: time to ask for a scan. With a key that is
+    /// different for every new question.
+    pub fn question(&self, now: f64) -> Option<(String, Vec<String>)> {
+        let unknown: Vec<&Session> = self.open.values().filter(|s| s.battery.is_none() && s.mode != "Error").collect();
+        let newest = unknown.iter().map(|s| s.started).fold(0.0, f64::max);
+        if unknown.is_empty() || now - newest < PATIENCE {
+            return None;
+        }
+        let ids: Vec<&str> = unknown.iter().map(|s| &*s.id).collect();
+        Some((id_of(&ids), unknown.iter().map(|s| s.slot.clone()).collect()))
+    }
+
+    /// Everything in the charger is finished: a key, and what to say.
+    pub fn all_ready(&self) -> Result<Option<(String, String)>> {
+        if self.open.is_empty() || self.open.values().any(|s| !matches!(&*s.mode, "Ready" | "Error")) {
+            return Ok(None);
+        }
+        let batteries = self.batteries()?;
+        let one = |s: &Session| {
+            let name =
+                batteries.iter().find(|b| Some(&b.id) == s.battery.as_ref()).map_or(format!("slot {}", s.slot), |b| b.no.to_string());
+            match (&*s.mode, s.capacity, s.program.as_deref()) {
+                ("Error", _, _) => format!("{name} was refused"),
+                (_, Some(c), _) => format!("{name} holds {c:.0} mAh"),
+                (_, _, Some("Discharge")) => format!("{name} is empty"),
+                _ => name,
+            }
+        };
+        let ids: Vec<&str> = self.open.values().map(|s| &*s.id).collect();
+        Ok(Some((id_of(&ids), self.open.values().map(one).collect::<Vec<_>>().join(", "))))
     }
 
     pub fn dismiss_scan(&self, id: i64) -> Result<()> {

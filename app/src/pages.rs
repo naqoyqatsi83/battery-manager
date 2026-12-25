@@ -69,10 +69,15 @@ impl App {
                     let l = self.shared.live();
                     (l.phone.paired, l.recording())
                 };
+                let connected = self.shared.live().phone.connected;
                 if known {
                     ui.add_space(8.0);
                     let color = if paired { GREEN } else { ORANGE };
-                    let text = if paired { "phone paired" } else { "no phone" };
+                    let text = match (connected, paired) {
+                        (true, _) => "phone connected",
+                        (_, true) => "phone paired",
+                        _ => "no phone",
+                    };
                     if ui
                         .add(egui::Label::new(RichText::new(text).color(color)).sense(Sense::click()))
                         .on_hover_cursor(egui::CursorIcon::PointingHand)
@@ -777,9 +782,11 @@ impl App {
                 ui.label(RichText::new("No phone is paired.").color(ORANGE));
             }
             if phone.paired {
-                let text = phone.seen.as_ref().map_or("Paired. It is collected when you open the app.".into(), |(n, t)| {
-                    format!("Paired with {n}, last here {}.", when(*t))
-                });
+                let text = match &phone.seen {
+                    Some((name, _)) if phone.connected => format!("Connected with {name}."),
+                    Some((name, t)) => format!("Paired with {name}, last here {}. Open the app there to connect.", when(*t)),
+                    None => "Paired, but not here since the recorder has started. Open the app on the phone.".into(),
+                };
                 ui.label(RichText::new(text).color(GREEN));
             }
             if ui.add(if phone.paired { egui::Button::new("Pair another phone") } else { strong_button("Pair a phone") }).clicked() {

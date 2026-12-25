@@ -3,18 +3,13 @@ package app.batterymanager
 import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Canvas
 import android.graphics.Paint
-import android.net.ConnectivityManager
-import android.net.Network
-import android.net.NetworkCapabilities
-import android.net.NetworkRequest
 import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
-import android.util.Base64
-import android.util.Log
 import android.util.Size
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
@@ -22,6 +17,7 @@ import android.view.View
 import android.view.WindowInsets
 import android.view.WindowManager
 import android.widget.Button
+import android.widget.CheckBox
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -33,16 +29,12 @@ import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.view.CameraController
 import androidx.camera.view.LifecycleCameraController
 import androidx.camera.view.PreviewView
-import java.io.IOException
-import java.net.DatagramSocket
-import java.text.DateFormat
-import java.util.Date
 import java.util.concurrent.Executors
 import zxingcpp.BarcodeReader
 
-/** Pairs with the computer, reads the stickers of the batteries in the charger, and waits for the computer to collect that. */
+/** Pairs with the computer, and reads the stickers of the batteries in the charger. The connection itself is in Link. */
 @SuppressLint("SetTextI18n")
-class MainActivity : ComponentActivity(), Waiting.Events {
+class MainActivity : ComponentActivity() {
     private lateinit var big: TextView
     private lateinit var detail: TextView
     private lateinit var pair: Button
@@ -54,36 +46,16 @@ class MainActivity : ComponentActivity(), Waiting.Events {
     private lateinit var scanner: FrameLayout
     private lateinit var preview: PreviewView
     private lateinit var hint: TextView
-    private val prefs by lazy { getSharedPreferences("computer", MODE_PRIVATE) }
-    private val network by lazy { getSystemService(ConnectivityManager::class.java) }
+    private lateinit var background: CheckBox
+    private val link by lazy { Link.get(this) }
+    private val watch: () -> Unit = { show() }
     private val reading = Executors.newSingleThreadExecutor()
     private val reader = BarcodeReader()
-    private val notes by lazy { Notes({ prefs.getString("notes", "")!! }, { prefs.edit().putString("notes", it).commit() }) }
     private var row = emptyList<Int>()
     private var forCharger = false
-    private val waiting by lazy { Waiting(Build.MODEL, ::key, this) }
-    @Volatile private var wifi: Network? = null
     private var camera: LifecycleCameraController? = null
-    private var met: String? = null
-    private var stranger = false
-    private var vpn = false
-    private var problem: String? = null
-
-    private fun key(): ByteArray? = prefs.getString("key", null)?.let { Base64.decode(it, Base64.NO_WRAP) }
-
-    // ---- what the waiting tells, from its own threads ----
-    override fun tie(socket: DatagramSocket) {
-        // a VPN may forbid this. Many leave the home network alone, so it is still worth waiting
-        vpn = try { wifi?.bindSocket(socket); false } catch (e: IOException) { Log.i("Batteries", "not tied to the Wi-Fi: $e"); true }
-    }
-    override fun met(computer: String) = runOnUiThread { met = "$computer\n${DateFormat.getTimeInstance().format(Date())}"; stranger = false; show() }
-    override fun command(text: String) = notes.command(text).also { if (text != "notes") runOnUiThread(::show) }
-    override fun stranger() = runOnUiThread { stranger = true; show() }
-
-    private val wifiChanges = object : ConnectivityManager.NetworkCallback() {
-        override fun onAvailable(n: Network) { wifi = n; runOnUiThread(::restart) }
-        override fun onLost(n: Network) { if (wifi == n) { wifi = null; runOnUiThread(::restart) } }
-    }
+    /** The camera was allowed or not; until then the wish to scan waits. */
+    private var refused = false
 
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
@@ -100,6 +72,11 @@ class MainActivity : ComponentActivity(), Waiting.Events {
         box.addView(charger, LinearLayout.LayoutParams(-2, -2).apply { topMargin = 2 * space })
         pair = button(16f) { scan(false) }
         box.addView(pair, LinearLayout.LayoutParams(-2, -2).apply { topMargin = 2 * space })
+        background = CheckBox(this).apply {
+            text = "Ask me when something changes in the charger"; textSize = 16f
+            setOnClickListener { link.background = isChecked; if (isChecked) allowNotices(); Listener.follow(this@MainActivity) }
+        }
+        box.addView(background, LinearLayout.LayoutParams(-2, -2).apply { topMargin = 2 * space })
 
         preview = PreviewView(this)
         hint = text(18f).apply { setBackgroundColor(0xB0000000.toInt()); setTextColor(0xFFFFFFFF.toInt()) }
@@ -126,44 +103,53 @@ class MainActivity : ComponentActivity(), Waiting.Events {
         })
         onBackPressedDispatcher.addCallback(this, back)
         if (Build.VERSION.SDK_INT >= 37) requestPermissions(arrayOf(Manifest.permission.ACCESS_LOCAL_NETWORK), LOCAL)
+        else if (link.key() != null && link.background) allowNotices()
+        if (state == null) wished(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); wished(intent) }
+
+    /** From the notification straight to the camera. */
+    private fun wished(i: Intent) { if (i.action == SCAN && link.key() != null) scan(true) }
+
+    private fun allowNotices() {
+        if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), NOTICES)
     }
 
     private val back = object : OnBackPressedCallback(false) { override fun handleOnBackPressed() = scanned() }
 
     override fun onStart() {
         super.onStart()
-        network.registerNetworkCallback(NetworkRequest.Builder().addTransportType(NetworkCapabilities.TRANSPORT_WIFI).build(), wifiChanges)
-        restart()
-    }
-
-    override fun onStop() { network.unregisterNetworkCallback(wifiChanges); wifi = null; waiting.stop(); scanned(); super.onStop() }
-    override fun onDestroy() { reading.shutdown(); super.onDestroy() }
-
-    private fun restart() {
-        waiting.stop()
-        problem = null
-        if (wifi == null) problem = "No Wi-Fi. The phone and the computer must be in the same network."
-        else try { waiting.start() } catch (_: Exception) { problem = "Something else on the phone uses the connection. Close the app and open it again." }
+        link.watchers.add(watch)
+        link.use(this)
+        Listener.follow(this)
         show()
     }
 
+    override fun onStop() { link.watchers.remove(watch); link.leave(this); scanned(); super.onStop() }
+    override fun onDestroy() { reading.shutdown(); super.onDestroy() }
+
     private fun show() {
-        val paired = key() != null
+        val paired = link.key() != null
         big.text = when {
             !paired -> "Batteries"
-            problem != null -> "Not reachable"
-            met != null -> "\u2713 Connected"
+            link.problem != null -> "Not reachable"
+            link.computer != null -> "\u2713 Connected"
             else -> "Waiting for the computer"
         }
-        detail.text = problem ?: when {
+        detail.text = when {
+            refused -> "Without the camera the phone can't read the code. You can allow it in the phone's settings."
+            link.problem != null -> link.problem
             !paired -> "Pair the phone with the battery manager on your computer. Its window shows a code for this."
-            met != null -> met
-            stranger -> "Another computer, or an old pairing, tried to connect. Pair again if it was yours."
-            vpn -> "Keep this open.\n\nA VPN is on. If the computer doesn't find the phone, switch it off for a moment."
-            else -> "Keep this open."
+            link.computer != null -> link.computer
+            link.stranger -> "Another computer, or an old pairing, tried to connect. Pair again if it was yours."
+            link.vpn -> "A VPN is on. If the computer doesn't find the phone, switch it off for a moment."
+            else -> "It comes by itself when it is on and in the same network."
         }
         charger.visibility = if (paired) View.VISIBLE else View.GONE
-        val n = notes.waiting()
+        background.visibility = charger.visibility
+        background.isChecked = link.background
+        val n = link.notes.waiting()
         if (paired && n > 0) detail.append("\n\n${if (n == 1) "1 scan waits" else "$n scans wait"} for the computer")
         pair.text = if (paired) "Pair with another computer" else "Pair with a computer"
     }
@@ -208,10 +194,10 @@ class MainActivity : ComponentActivity(), Waiting.Events {
 
     private fun paired(key: ByteArray) {
         if (scanner.visibility != View.VISIBLE) return          // a second picture of the same code
-        prefs.edit().putString("key", Base64.encodeToString(key, Base64.NO_WRAP)).apply()
+        link.pair(key)
         preview.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
-        met = null; stranger = false
         scanned(); show()
+        if (link.background) { allowNotices(); Listener.follow(this) }
     }
 
     private fun seen(live: List<Sticker>, best: List<Int>, unsure: Boolean) {
@@ -232,9 +218,9 @@ class MainActivity : ComponentActivity(), Waiting.Events {
 
     private fun keep() {
         if (row.isEmpty()) return
-        notes.add(System.currentTimeMillis() / 1000, row)
+        link.scanned(row)
+        Notices.clear(this)
         preview.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
-        met = null
         scanned(); show()
     }
 
@@ -250,8 +236,8 @@ class MainActivity : ComponentActivity(), Waiting.Events {
         super.onRequestPermissionsResult(code, permissions, results)
         val yes = results.firstOrNull() == PackageManager.PERMISSION_GRANTED
         when (code) {
-            CAMERA -> if (yes) scan(forCharger) else detail.text = "Without the camera the phone can't read the code. You can allow it in the phone's settings."
-            LOCAL -> restart()
+            CAMERA -> { refused = !yes; if (yes) scan(forCharger) else show() }
+            LOCAL -> { link.restart(); if (link.key() != null && link.background) allowNotices() }
         }
     }
 
@@ -271,10 +257,12 @@ class MainActivity : ComponentActivity(), Waiting.Events {
         }
     }
 
-    private companion object {
-        const val CAMERA = 1
-        const val LOCAL = 2
-        const val OVER = "Hold the phone over the charger, so that all batteries are in the picture"
-        val ORDER = listOf("1st", "2nd", "3rd", "4th", "5th", "6th")
+    companion object {
+        const val SCAN = "app.batterymanager.SCAN"
+        private const val CAMERA = 1
+        private const val LOCAL = 2
+        private const val NOTICES = 3
+        private const val OVER = "Hold the phone over the charger, so that all batteries are in the picture"
+        private val ORDER = listOf("1st", "2nd", "3rd", "4th", "5th", "6th")
     }
 }

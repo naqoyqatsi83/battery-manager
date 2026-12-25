@@ -54,7 +54,7 @@ impl Live {
             Some(Ok(t)) => json!(t),
             Some(Err(e)) => json!(e),
         };
-        json!({"packet": self.state.as_ref().map(|s| s.raw.clone()), "at": self.at, "cable": cable, "folder": folder, "paired": self.phone.paired,
+        json!({"packet": self.state.as_ref().map(|s| s.raw.clone()), "at": self.at, "cable": cable, "folder": folder, "paired": self.phone.paired, "connected": self.phone.connected,
             "phone": self.phone.seen, "guess": self.guess, "recorder": self.recorder})
     }
 
@@ -72,6 +72,7 @@ impl Live {
             folder: v["folder"].as_f64().map(Ok).or_else(|| v["folder"].as_str().map(|e| Err(e.into()))),
             phone: Phone {
                 paired: v["paired"] == true,
+                connected: v["connected"] == true,
                 offer: None,
                 seen: v["phone"][0].as_str().zip(v["phone"][1].as_f64()).map(|(n, t)| (n.into(), t)),
             },
@@ -84,6 +85,7 @@ impl Live {
 #[derive(Default, Clone)]
 pub struct Phone {
     pub paired: bool,
+    pub connected: bool,
     /// The key on offer, while the QR code is shown.
     pub offer: Option<pair::Key>,
     /// Name, and when it was here last.
@@ -337,29 +339,25 @@ fn save_key(s: &Shared, key: &pair::Key) -> std::io::Result<()> {
     std::fs::rename(new, file)
 }
 
-/// The phone only answers while its app is open. Its last address is asked often, the whole network seldom, except while the
-/// QR code is shown.
+/// Looks for the phone and stays connected to it. A phone that is asleep is woken by every question, so there are few of
+/// them: its last address now and then, the whole network seldom, except while the QR code is shown.
 fn phone(s: &Shared) {
-    let (mut last, mut searched) = (None::<Ipv4Addr>, None::<Instant>);
+    let last_address = || s.store().setting("phone_address").ok().flatten().and_then(|a| a.parse::<Ipv4Addr>().ok());
+    let mut searched = None::<Instant>;
     loop {
-        std::thread::sleep(Duration::from_secs(2));
         let offer = offer(s);
-        let Some(key) = offer.clone().or_else(|| load_key(s)) else { continue };
-        let mut here = last.map_or_else(Vec::new, |a| find::ask(&[a], 1).unwrap_or_default());
-        let wait = Duration::from_secs(if offer.is_some() {
-            0
-        } else if last.is_some() {
-            300
-        } else {
-            30
-        });
+        let Some(key) = offer.clone().or_else(|| load_key(s)) else {
+            std::thread::sleep(Duration::from_secs(1));
+            continue;
+        };
+        let mut here = last_address().map_or_else(Vec::new, |a| find::ask(&[a], 1).unwrap_or_default());
+        let wait = Duration::from_secs(if offer.is_some() { 0 } else { 300 });
         if here.is_empty() && searched.is_none_or(|t| t.elapsed() >= wait) {
             here = find::search().unwrap_or_default();
             searched = Some(Instant::now());
         }
         for p in here {
-            let Ok(mut t) = pair::talk(p, &key, "Battery manager on the computer") else { continue };
-            last = Some(p);
+            let Ok(t) = pair::talk(p, &key, "Battery manager on the computer") else { continue };
             if offer.is_some() {
                 if let Err(e) = save_key(s, &key) {
                     eprintln!("the key can't be saved: {e}");
@@ -368,18 +366,75 @@ fn phone(s: &Shared) {
                 let _ = s.set_offer(None);
                 s.live().phone.paired = true;
             }
-            s.live().phone.seen = Some((t.phone.clone(), now()));
-            let done = t.scans().and_then(|all| {
-                for x in &all {
-                    let numbers: Vec<i64> = x.batteries.iter().map(|&n| n.into()).collect();
-                    // one that makes no sense is dropped: it won't get better by asking again
-                    if let Err(e) = s.store().scan(x.id as i64, x.time as f64, &numbers) {
-                        eprintln!("scan {}: {e}", x.id);
-                    }
+            let _ = s.store().set("phone_address", &p.to_string());
+            println!("the phone is there");
+            let end = hold(s, t);
+            s.live().phone.connected = false;
+            println!("the phone is gone: {}", end.err().map_or("another one is being paired".into(), |e| e.to_string()));
+        }
+        // a new code must not wait
+        for _ in 0..15 {
+            if self::offer(s) != offer {
+                break;
+            }
+            std::thread::sleep(Duration::from_secs(1));
+        }
+    }
+}
+
+const SIGN_OF_LIFE: Duration = Duration::from_secs(300);
+
+/// As long as the connection lasts: collects scans, asks for one when nobody knows what is in the charger, and tells when all
+/// is ready. The phone shows every question only once, by its key.
+fn hold(s: &Shared, mut t: pair::Talk) -> std::io::Result<()> {
+    let (mut heard, mut spoken) = (Instant::now(), Instant::now());
+    let (mut asked, mut told) = (None, None);
+    t.send("notes")?;
+    loop {
+        if offer(s).is_some() {
+            return Ok(());
+        }
+        let (ask, ready) = {
+            let store = s.store();
+            (store.question(now()), store.all_ready().ok().flatten())
+        };
+        if ask != asked {
+            t.send(&ask.as_ref().map_or("clear".into(), |(key, slots)| format!("ask {key} {}", slots.join(" "))))?;
+            (asked, spoken) = (ask, Instant::now());
+        }
+        if ready != told {
+            if let Some((key, text)) = &ready {
+                t.send(&format!("ready {key} {text}"))?;
+                spoken = Instant::now();
+            }
+            told = ready;
+        }
+        if spoken.elapsed() > SIGN_OF_LIFE {
+            t.send("ping")?;
+            spoken = Instant::now();
+        }
+        if heard.elapsed() > SIGN_OF_LIFE * 2 + Duration::from_secs(30) {
+            return Err(std::io::ErrorKind::TimedOut.into());
+        }
+        {
+            let mut l = s.live();
+            (l.phone.connected, l.phone.seen) = (true, Some((t.phone.clone(), now() - heard.elapsed().as_secs_f64())));
+        }
+        let Some(m) = t.poll(Duration::from_secs(1))? else { continue };
+        heard = Instant::now();
+        if m == "new" {
+            t.send("notes")?;
+        } else if let Some(all) = pair::scans(&m).filter(|a| !a.is_empty()) {
+            for x in &all {
+                let numbers: Vec<i64> = x.batteries.iter().map(|&n| n.into()).collect();
+                // one that makes no sense is dropped: it won't get better by asking again
+                match s.store().scan(x.id as i64, x.time as f64, &numbers) {
+                    Ok(()) => println!("scan: {numbers:?}"),
+                    Err(e) => eprintln!("scan {}: {e}", x.id),
                 }
-                t.got(&all).map(|_| all.len())
-            });
-            if matches!(done, Ok(n) if n > 0) { s.touch() } else { s.ctx.request_repaint() }
+            }
+            s.touch();
+            t.send(&pair::got(&all))?;
         }
     }
 }
@@ -392,7 +447,7 @@ mod tests {
     #[test]
     fn live_goes_through_the_file() {
         let state = parse(&packet(&[("2", true, "Cycle", "Discharging", 60, 1.2, 0.25, 0.0, 250.0)]));
-        let phone = Phone { paired: true, offer: None, seen: Some(("Phone".into(), 5.5)) };
+        let phone = Phone { paired: true, connected: true, offer: None, seen: Some(("Phone".into(), 5.5)) };
         let guess = HashMap::from([("3".to_string(), "abc".to_string())]);
         for (cable, folder) in [
             (Some(Cable::Connected), Some(Ok(7.5))),
@@ -411,7 +466,7 @@ mod tests {
             };
             let m = Live::from_json(&serde_json::from_str(&l.to_json().to_string()).unwrap());
             assert_eq!(
-                (m.state, m.at, m.cable, m.folder, m.phone.paired, m.phone.seen, m.guess, m.recorder.map(|r| r.0)),
+                (m.state, m.at, m.cable, m.folder, m.phone.paired && m.phone.connected, m.phone.seen, m.guess, m.recorder.map(|r| r.0)),
                 (state.clone(), l.at, cable, folder, true, phone.seen.clone(), guess.clone(), Some(1.0))
             );
         }

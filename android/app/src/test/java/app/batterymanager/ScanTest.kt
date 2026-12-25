@@ -60,6 +60,11 @@ class ScanTest {
         assertEquals(listOf(4602, 4604, 4603), s.best)
     }
 
+    @Test fun questions() = assertEquals(
+        listOf("Which battery is in slot 2?", "Which batteries are in slots 1, 2 and A?"),
+        listOf(listOf("2"), listOf("1", "2", "A")).map(Notices::question),
+    )
+
     @Test fun onlyBatteryNumbers() = assertEquals(listOf(4602, null, null, null), listOf("4602", "0012", "12345", "http://x").map(Scan::number))
 
     @Test fun notesStayUntilTheComputerHasThem() {

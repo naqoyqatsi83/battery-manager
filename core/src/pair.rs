@@ -5,7 +5,7 @@
 use crate::find::PORT;
 use std::io::{self, Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpStream};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const PATTERN: &str = "Noise_NNpsk0_25519_ChaChaPoly_SHA256";
 const PROLOGUE: &[u8] = b"battery-manager 1";
@@ -46,6 +46,8 @@ impl Key {
 pub struct Talk {
     stream: TcpStream,
     noise: snow::TransportState,
+    /// Received, but not yet a whole message.
+    buf: Vec<u8>,
     /// The phone's name, as it calls itself.
     pub phone: String,
 }
@@ -86,7 +88,7 @@ impl Talk {
         let answer = receive(&mut stream)?;
         let n = noise.read_message(&answer, &mut buf).map_err(bad)?;
         let phone = String::from_utf8_lossy(&buf[..n]).chars().filter(|c| !c.is_control()).take(40).collect();
-        let mut talk = Talk { stream, noise: noise.into_transport_mode().map_err(bad)?, phone };
+        let mut talk = Talk { stream, noise: noise.into_transport_mode().map_err(bad)?, buf: Vec::new(), phone };
         // only this proves to the phone that it isn't hearing a recording
         talk.send("ready")?;
         match talk.receive()?.as_str() {
@@ -102,10 +104,35 @@ impl Talk {
     }
 
     pub fn receive(&mut self) -> io::Result<String> {
-        let frame = receive(&mut self.stream)?;
-        let mut buf = vec![0u8; BIGGEST];
-        let n = self.noise.read_message(&frame, &mut buf).map_err(bad)?;
-        String::from_utf8(buf[..n].to_vec()).map_err(bad)
+        self.poll(Duration::from_secs(5))?.ok_or_else(|| io::ErrorKind::TimedOut.into())
+    }
+
+    /// The next message, if one comes within this time. An error: the connection is gone.
+    pub fn poll(&mut self, wait: Duration) -> io::Result<Option<String>> {
+        let end = Instant::now() + wait;
+        loop {
+            if let Some(len) = self.buf.first_chunk::<2>().map(|l| 2 + u16::from_be_bytes(*l) as usize)
+                && self.buf.len() >= len
+            {
+                let mut text = vec![0u8; BIGGEST];
+                let n = self.noise.read_message(&self.buf[2..len], &mut text).map_err(bad)?;
+                self.buf.drain(..len);
+                text.truncate(n);
+                return String::from_utf8(text).map(Some).map_err(bad);
+            }
+            let left = end.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return Ok(None);
+            }
+            self.stream.set_read_timeout(Some(left.max(Duration::from_millis(1))))?;
+            let mut part = [0u8; 4096];
+            match self.stream.read(&mut part) {
+                Ok(0) => return Err(io::ErrorKind::ConnectionAborted.into()),
+                Ok(n) => self.buf.extend_from_slice(&part[..n]),
+                Err(e) if matches!(e.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut | io::ErrorKind::Interrupted) => {}
+                Err(e) => return Err(e),
+            }
+        }
     }
 }
 
@@ -126,16 +153,23 @@ fn scan(line: &str) -> Option<Scan> {
     (!batteries.is_empty()).then_some(Scan { id, time, batteries })
 }
 
+/// The answer to "notes". Lines that make no sense are left out: asking again wouldn't make them better.
+pub fn scans(answer: &str) -> Option<Vec<Scan>> {
+    let mut lines = answer.lines();
+    (lines.next() == Some("notes")).then(|| lines.filter_map(scan).collect())
+}
+
+/// The command that clears them from the phone.
+pub fn got(scans: &[Scan]) -> String {
+    scans.iter().fold("got".to_string(), |s, x| format!("{s} {}", x.id))
+}
+
 impl Talk {
     /// The scans that wait on the phone. They stay there until `got`.
     pub fn scans(&mut self) -> io::Result<Vec<Scan>> {
         self.send("notes")?;
         let answer = self.receive()?;
-        let mut lines = answer.lines();
-        if lines.next() != Some("notes") {
-            return Err(bad("unexpected answer"));
-        }
-        lines.map(|l| scan(l).ok_or_else(|| bad("a scan I can't read"))).collect()
+        scans(&answer).ok_or_else(|| bad("unexpected answer"))
     }
 
     /// Tells the phone that these are safely stored here.
@@ -143,7 +177,7 @@ impl Talk {
         if scans.is_empty() {
             return Ok(());
         }
-        self.send(&scans.iter().fold("got".to_string(), |s, x| format!("{s} {}", x.id)))?;
+        self.send(&got(scans))?;
         self.receive().map(|_| ())
     }
 }
@@ -169,9 +203,12 @@ mod tests {
             let Ok(_) = noise.read_message(&receive(&mut s).unwrap(), &mut buf) else { return };
             let n = noise.write_message(b"Test\x07 phone", &mut buf).unwrap();
             send(&mut s, &buf[..n]).unwrap();
-            let mut t = Talk { stream: s, noise: noise.into_transport_mode().unwrap(), phone: String::new() };
+            let mut t = Talk { stream: s, noise: noise.into_transport_mode().unwrap(), buf: Vec::new(), phone: String::new() };
             while let Ok(text) = t.receive() {
                 t.send(&text).unwrap();
+                if text == "twice" {
+                    t.send("new").unwrap();
+                }
             }
         });
         port
@@ -184,6 +221,10 @@ mod tests {
         assert_eq!(t.phone, "Test phone");
         t.send("slot 1: \u{e1}").unwrap();
         assert_eq!(t.receive().unwrap(), "slot 1: \u{e1}");
+        // the phone may also speak first
+        t.send("twice").unwrap();
+        let wait = Duration::from_millis(200);
+        assert_eq!([t.poll(wait).unwrap(), t.poll(wait).unwrap(), t.poll(wait).unwrap()], [Some("twice".into()), Some("new".into()), None]);
     }
 
     #[test]
