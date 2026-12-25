@@ -322,6 +322,7 @@ fn program_starts_again() {
     let mut c = Charger { s: Store::open(&file).unwrap(), t: 1000.0 };
     c.say(3, &[discharging]);
     let device = c.s.device().to_string();
+    drop(c);
     let mut c = Charger { s: Store::open(&file).unwrap(), t: 1005.0 };
     c.say(3, &[("3", true, "Cycle", "Charging", 501, 0.9, 1.0, 0.0, 2159.45)]);
     let s = c.s.sessions(None).unwrap();
