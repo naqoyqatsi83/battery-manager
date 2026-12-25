@@ -1,7 +1,7 @@
 plugins { id("com.android.application") }
 
 // from the release's tag; at home the next one
-val version = System.getenv("VERSION") ?: "0.5.0"
+val version = System.getenv("VERSION") ?: "0.6.0"
 val keystore: String? = System.getenv("KEYSTORE_FILE")
 
 android {
