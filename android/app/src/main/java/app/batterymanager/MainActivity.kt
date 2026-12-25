@@ -37,6 +37,7 @@ import zxingcpp.BarcodeReader
 class MainActivity : ComponentActivity() {
     private lateinit var big: TextView
     private lateinit var detail: TextView
+    private var plain = 0
     private lateinit var pair: Button
     private lateinit var charger: Button
     private lateinit var done: Button
@@ -97,8 +98,10 @@ class MainActivity : ComponentActivity() {
                 addView(hint, LinearLayout.LayoutParams(-1, -2))
             }, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
         }
+        plain = big.currentTextColor
+        val version = text(14f).apply { alpha = .6f; text = "Version ${packageManager.getPackageInfo(packageName, 0).versionName}" }
         setContentView(FrameLayout(this).apply {
-            addView(box); addView(scanner)
+            addView(box); addView(version, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM)); addView(scanner)
             setOnApplyWindowInsetsListener { v, i -> i.getInsets(WindowInsets.Type.systemBars()).let { v.setPadding(it.left, it.top, it.right, it.bottom) }; i }
         })
         onBackPressedDispatcher.addCallback(this, back)
@@ -137,6 +140,7 @@ class MainActivity : ComponentActivity() {
             link.computer != null -> "\u2713 Connected"
             else -> "Waiting for the computer"
         }
+        big.setTextColor(if (paired && link.problem == null && link.computer != null) getColor(R.color.good) else plain)
         detail.text = when {
             refused -> "Without the camera the phone can't read the code. You can allow it in the phone's settings."
             link.problem != null -> link.problem
