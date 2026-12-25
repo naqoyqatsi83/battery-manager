@@ -33,26 +33,32 @@ mod system {
     fn systemctl(args: &[&str]) -> io::Result<()> {
         ok(Command::new("systemctl").arg("--user").args(args))
     }
+    /// A package brings the unit along; otherwise it is written for wherever this program lies.
+    const PACKAGED: &str = "/usr/lib/systemd/user/battery-recorder.service";
+
     pub fn at_login() -> bool {
-        file().is_ok_and(|f| f.exists())
+        systemctl(&["is-enabled", UNIT]).is_ok()
     }
     pub fn set_at_login(on: bool) -> io::Result<()> {
         let file = file()?;
         if !on {
             // the one that runs goes on until logout
             systemctl(&["disable", UNIT])?;
-            std::fs::remove_file(file)?;
+            if file.exists() {
+                std::fs::remove_file(file)?;
+            }
             return systemctl(&["daemon-reload"]);
         }
-        std::fs::create_dir_all(file.parent().expect("a folder"))?;
         let exe = std::env::current_exe()?;
-        // quoted for systemd: % and \ and " mean something there
-        let exe = exe.to_str().ok_or_else(|| io::Error::other("the program's path can't be used"))?;
-        let exe = exe.replace('\\', "\\\\").replace('"', "\\\"").replace('%', "%%");
-        let text = format!(
-            "[Unit]\nDescription=Battery manager: records the charger\n\n[Service]\nExecStart=\"{exe}\" --record\nRestart=on-failure\nRestartSec=5\n\n[Install]\nWantedBy=default.target\n"
-        );
-        std::fs::write(file, text)?;
+        if !exe.starts_with("/usr/bin") || !std::path::Path::new(PACKAGED).exists() {
+            std::fs::create_dir_all(file.parent().expect("a folder"))?;
+            // quoted for systemd: % and \ and " mean something there
+            let exe = exe.to_str().ok_or_else(|| io::Error::other("the program's path can't be used"))?;
+            let exe = exe.replace('\\', "\\\\").replace('"', "\\\"").replace('%', "%%");
+            let text =
+                include_str!("../../setup/linux/battery-recorder.service").replace("/usr/bin/battery-manager", &format!("\"{exe}\""));
+            std::fs::write(file, text)?;
+        }
         systemctl(&["daemon-reload"])?;
         systemctl(&["enable", UNIT])
     }

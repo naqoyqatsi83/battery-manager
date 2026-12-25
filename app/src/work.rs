@@ -114,6 +114,10 @@ impl Shared {
     pub fn live(&self) -> MutexGuard<'_, Live> {
         lock(&self.live)
     }
+    /// Not the demo.
+    pub fn kept(&self) -> bool {
+        self.dir.is_some()
+    }
     pub fn version(&self) -> u64 {
         self.changed.load(Ordering::Relaxed)
     }

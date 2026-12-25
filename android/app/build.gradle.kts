@@ -1,5 +1,9 @@
 plugins { id("com.android.application") }
 
+// from the release's tag; at home the next one
+val version = System.getenv("VERSION") ?: "0.5.0"
+val keystore: String? = System.getenv("KEYSTORE_FILE")
+
 android {
     namespace = "app.batterymanager"
     compileSdk { version = release(37) { minorApiLevel = 2 } }
@@ -7,10 +11,20 @@ android {
         applicationId = "app.batterymanager"
         minSdk = 33
         targetSdk = 37
-        versionCode = 7
-        versionName = "0.4.0"
+        versionCode = version.split(".").fold(0) { n, x -> n * 1000 + x.toInt() }
+        versionName = version
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
     }
+    // always the same key, or Android refuses to install a new version over the old one
+    signingConfigs {
+        if (keystore != null) create("release") {
+            storeFile = file(keystore)
+            storePassword = System.getenv("KEYSTORE_PASSWORD")
+            keyAlias = "batteries"
+            keyPassword = System.getenv("KEYSTORE_PASSWORD")
+        }
+    }
+    buildTypes { release { signingConfig = signingConfigs.findByName("release") } }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17

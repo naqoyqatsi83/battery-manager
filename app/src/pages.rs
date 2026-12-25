@@ -143,6 +143,21 @@ impl App {
             let l = self.shared.live();
             l.recording() && !l.phone.paired && l.phone.offer.is_none()
         };
+        if self.data.ask_login && !self.at_login && self.shared.kept() {
+            note(
+                ui,
+                BLUE,
+                "Shall the recorder start by itself with every login? Without it, charges are only recorded after this window was opened once.",
+                |ui| {
+                    if ui.add(strong_button("Yes, always record")).clicked() {
+                        self.log_in(true);
+                    }
+                    if ui.button("No").clicked() {
+                        self.act(|s| s.set("login", "no"));
+                    }
+                },
+            );
+        }
         if no_phone && self.data.ask_phone && self.page != Page::Settings {
             note(
                 ui,
@@ -168,6 +183,16 @@ impl App {
                     }
                 }
             });
+        }
+    }
+
+    fn log_in(&mut self, on: bool) {
+        match crate::service::set_at_login(on) {
+            Ok(()) => {
+                self.at_login = on;
+                self.act(|s| s.set("login", if on { "yes" } else { "no" }));
+            }
+            Err(e) => self.problem = Some(format!("That didn't work: {e}")),
         }
     }
 
@@ -779,10 +804,7 @@ impl App {
             };
             let mut on = self.at_login;
             if ui.checkbox(&mut on, "Start it at login").changed() {
-                match crate::service::set_at_login(on) {
-                    Ok(()) => self.at_login = on,
-                    Err(e) => self.problem = Some(format!("That didn't work: {e}")),
-                }
+                self.log_in(on);
             }
         });
         let phone = self.shared.live().phone.clone();

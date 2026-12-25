@@ -1,0 +1,10 @@
+[Unit]
+Description=Battery manager: records the charger
+
+[Service]
+ExecStart=/usr/bin/battery-manager --record
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target

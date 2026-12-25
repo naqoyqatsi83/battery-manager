@@ -1,0 +1,30 @@
+# .deb and .rpm: VERSION=0.2.0 nfpm package -f setup/linux/nfpm.yaml -p deb -t .
+name: battery-manager
+arch: amd64
+version: ${VERSION}
+section: utils
+priority: optional
+maintainer: naqoyqatsi83 <47415995+naqoyqatsi83@users.noreply.github.com>
+description: |
+  Records the Voltcraft Charge Manager 2016 and the life of your batteries
+  Shows what is in the charger, measures how good every battery still is, and
+  reads the stickers on them with an Android phone.
+homepage: https://github.com/naqoyqatsi83/battery-manager
+license: MIT
+contents:
+  - { src: target/release/battery-manager, dst: /usr/bin/battery-manager, file_info: { mode: 0755 } }
+  - { src: setup/linux/battery-manager.desktop, dst: /usr/share/applications/battery-manager.desktop, file_info: { mode: 0644 } }
+  - { src: setup/linux/battery-manager.svg, dst: /usr/share/icons/hicolor/scalable/apps/battery-manager.svg, file_info: { mode: 0644 } }
+  - { src: setup/linux/battery-recorder.service, dst: /usr/lib/systemd/user/battery-recorder.service, file_info: { mode: 0644 } }
+  - { src: setup/70-cm2016.rules, dst: /usr/lib/udev/rules.d/70-cm2016.rules, file_info: { mode: 0644 } }
+  - { src: LICENSE, dst: /usr/share/doc/battery-manager/copyright, file_info: { mode: 0644 } }
+scripts:
+  postinstall: setup/linux/after-install.sh
+overrides:
+  deb:
+    depends: [libc6 (>= 2.35), libxkbcommon0, libwayland-client0, libegl1, libgl1]
+    recommends: [xdg-desktop-portal, xdg-desktop-portal-gtk | xdg-desktop-portal-backend]
+  rpm:
+    # by library, because every distribution names its packages differently
+    depends: ["libc.so.6(GLIBC_2.35)(64bit)", "libxkbcommon.so.0()(64bit)", "libwayland-client.so.0()(64bit)", "libEGL.so.1()(64bit)", "libGL.so.1()(64bit)"]
+    recommends: [xdg-desktop-portal]

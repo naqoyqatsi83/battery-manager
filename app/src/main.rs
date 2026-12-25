@@ -1,6 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 //! The window. `battery-manager --demo` shows it with a pretend charger, `--record` is the recorder without a window,
-//! `--at-login` lets it start with every login.
+//! `--at-login [off]` lets it start with every login.
 mod demo;
 mod draw;
 mod forms;
@@ -39,6 +39,8 @@ pub struct Data {
     folder: String,
     /// Remind that no phone is paired; until somebody says that it stays that way.
     ask_phone: bool,
+    /// Nobody has decided yet whether the recorder starts at login.
+    ask_login: bool,
 }
 
 impl Data {
@@ -106,6 +108,7 @@ impl App {
                 scan: s.open_scan()?,
                 folder: s.setting("folder")?.unwrap_or_default(),
                 ask_phone: s.setting("phone")?.is_none(),
+                ask_login: s.setting("login")?.is_none(),
             })
         };
         match all() {
@@ -180,8 +183,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     } else {
         Some(directories::ProjectDirs::from("", "", "battery-manager").ok_or("no home folder")?.data_dir().into())
     };
-    if std::env::args().any(|a| a == "--at-login") {
-        return Ok(service::set_at_login(true)?);
+    // for installers
+    if let Some(i) = std::env::args().position(|a| a == "--at-login") {
+        return Ok(service::set_at_login(std::env::args().nth(i + 1).as_deref() != Some("off"))?);
     }
     if std::env::args().any(|a| a == "--record") {
         return work::record(dir.ok_or("not in the demo")?).map_err(|e| e as Box<dyn std::error::Error>);
