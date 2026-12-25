@@ -7,7 +7,6 @@
 use battery_core::{find, pair};
 use std::io::{self, Read, Write};
 use std::net::{Ipv4Addr, TcpStream};
-use std::os::unix::fs::OpenOptionsExt;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
@@ -25,7 +24,11 @@ fn save(key: &pair::Key) -> io::Result<()> {
     std::fs::create_dir_all(file.parent().expect("a folder"))?;
     let new = file.with_extension("new");
     let _ = std::fs::remove_file(&new);
-    std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&new)?.write_all(key.to_text().as_bytes())?;
+    let mut o = std::fs::OpenOptions::new();
+    o.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut o, 0o600);
+    o.open(&new)?.write_all(key.to_text().as_bytes())?;
     std::fs::rename(new, file)
 }
 

@@ -181,6 +181,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         viewport: egui::ViewportBuilder::default()
             .with_title("Battery manager")
             .with_app_id("battery-manager")
+            .with_icon(eframe::icon_data::from_png_bytes(include_bytes!("../icon.png"))?)
             .with_inner_size([1100.0, 780.0])
             .with_min_inner_size([800.0, 520.0]),
         ..Default::default()
