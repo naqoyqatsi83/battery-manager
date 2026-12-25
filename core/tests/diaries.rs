@@ -35,7 +35,7 @@ fn model() -> Model {
 
 fn add(s: &mut Store, no: i64) -> Battery {
     let m = s.save_model(&model()).unwrap();
-    s.add(&m, 1, no, false, "", "").unwrap().remove(0)
+    s.add(&m, 1, no, false, "", "", "").unwrap().remove(0)
 }
 
 fn say(s: &mut Store, t: f64, slots: &[Values]) {
@@ -216,7 +216,7 @@ fn long_diaries_are_several_files() {
     let f = Folder::new("long");
     let (mut a, mut b) = (new(), new());
     let m = a.save_model(&model()).unwrap();
-    let mut x = a.add(&m, 1, 1, false, "", "").unwrap().remove(0);
+    let mut x = a.add(&m, 1, 1, false, "", "", "").unwrap().remove(0);
     for i in 0..4000 {
         x.note = format!("{i} {}", "long ".repeat(80));
         a.save_battery(&x).unwrap();

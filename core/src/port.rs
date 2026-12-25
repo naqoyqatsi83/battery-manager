@@ -61,6 +61,13 @@ impl Port {
             }
             Err(e) => matches!(e.kind(), std::io::ErrorKind::TimedOut | std::io::ErrorKind::Interrupted),
         });
+        // with several devices the first one that talks like the charger is it. Two chargers would write over each other
+        if self.open.len() > 1
+            && let Some(i) = self.open.iter().position(|p| p.2.found)
+        {
+            let it = self.open.swap_remove(i);
+            self.open = vec![it];
+        }
         out
     }
 

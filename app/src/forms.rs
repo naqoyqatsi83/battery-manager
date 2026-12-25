@@ -45,6 +45,7 @@ pub struct Add {
     first: i64,
     fresh: bool,
     bought: String,
+    place: String,
     note: String,
 }
 
@@ -67,6 +68,7 @@ impl Form {
             first,
             fresh: false,
             bought: String::new(),
+            place: String::new(),
             note: String::new(),
         }))
     }
@@ -294,6 +296,7 @@ impl App {
                             ui.label(RichText::new(text).color(dim(ui)));
                         });
                     });
+                    row(ui, "Used in", |ui| line(ui, &mut a.place, "e.g. torch, or empty"));
                     row(ui, "Condition", |ui| condition(ui, &mut a.fresh));
                     row(ui, "Bought", |ui| line(ui, &mut a.bought, "2026 or 2026-12, or empty"));
                     row(ui, "Note", |ui| line(ui, &mut a.note, ""));
@@ -311,6 +314,7 @@ impl App {
                         });
                     });
                     row(ui, "Number", |ui| drop(ui.add(DragValue::new(&mut b.no).range(1..=9999).speed(0.1))));
+                    row(ui, "Used in", |ui| line(ui, &mut b.place, "e.g. torch, or empty"));
                     row(ui, "When added", |ui| condition(ui, &mut b.fresh));
                     row(ui, "Bought", |ui| line(ui, &mut b.bought, "2026 or 2026-12, or empty"));
                     row(ui, "Note", |ui| line(ui, &mut b.note, ""));
@@ -361,7 +365,7 @@ impl App {
                 let done = self.act(|s| {
                     let model = if a.model.is_empty() { s.save_model(&a.new)? } else { a.model.clone() };
                     let count = if a.session.is_some() { 1 } else { a.count };
-                    let new = s.add(&model, count, a.first, a.fresh, a.bought.trim(), a.note.trim())?;
+                    let new = s.add(&model, count, a.first, a.fresh, a.bought.trim(), a.place.trim(), a.note.trim())?;
                     if let (Some((session, _)), Some(b)) = (&a.session, new.first()) {
                         s.assign(session, Some(&b.id))?;
                     }

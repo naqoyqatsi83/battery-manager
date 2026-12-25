@@ -23,7 +23,7 @@ impl Charger {
     }
     fn batteries(&mut self, n: i64) -> Vec<Battery> {
         let m = self.s.save_model(&model("AA", "NiMH", 2000)).unwrap();
-        self.s.add(&m, n, 1, true, "", "").unwrap()
+        self.s.add(&m, n, 1, true, "", "", "").unwrap()
     }
     /// slot -> number
     fn there(&self) -> Vec<(String, Option<i64>)> {
@@ -76,6 +76,21 @@ fn capacity_is_the_last_full_discharge() {
     }
     c.say(20, &[("2", true, "Alive", "Charging", 300, 1.4, 0.5, 10.0, 0.0)]);
     assert_eq!(c.s.sessions(None).unwrap()[0].capacity, Some(1650.0));
+}
+
+#[test]
+fn current_of_a_measurement() {
+    let mut c = Charger::new();
+    for m in 0..=120u16 {
+        c.say(1, &[("2", true, "Cycle", "Discharging", m, 1.2, 0.5, 0.0, f64::from(m) * 500.0 / 60.0)]);
+        c.t += 59.0;
+    }
+    let id = c.s.open_sessions()["2"].id.clone();
+    assert!((c.s.measured_with(&id).unwrap().unwrap() - 0.5).abs() < 0.001);
+    c.say(1, &[]);
+    c.say(1, &[charging("2")]);
+    let id = c.s.open_sessions()["2"].id.clone();
+    assert_eq!(c.s.measured_with(&id).unwrap(), None);
 }
 
 #[test]
@@ -160,7 +175,7 @@ fn scan_with_a_9_volt_block() {
     let mut c = Charger::new();
     c.batteries(2);
     let m = c.s.save_model(&model("9V", "NiMH", 200)).unwrap();
-    c.s.add(&m, 1, 3, false, "", "").unwrap();
+    c.s.add(&m, 1, 3, false, "", "", "").unwrap();
     c.say(3, &[charging("2"), charging("3"), charging("A")]);
     c.s.scan(11, c.t, &[3, 2, 1]).unwrap();
     assert_eq!(c.there(), slots(&[("2", Some(2)), ("3", Some(1)), ("A", Some(3))]));
@@ -195,8 +210,8 @@ fn numbers_types_and_mistakes() {
     let m = c.s.save_model(&model("AA", "NiMH LSD", 2000)).unwrap();
     assert_eq!(c.s.save_model(&model("AA", "NiMH LSD", 2000)).unwrap(), m);
     assert!(c.s.save_model(&model("AA", "Alkaline", 2000)).is_err());
-    let mut b = c.s.add(&m, 2, 4601, false, " ", "").unwrap();
-    assert!(c.s.add(&m, 3, 4600, false, "", "").is_err());
+    let mut b = c.s.add(&m, 2, 4601, false, " ", "", "").unwrap();
+    assert!(c.s.add(&m, 3, 4600, false, "", "", "").is_err());
     assert_eq!(c.s.batteries().unwrap().len(), 2);
     c.say(3, &[charging("1")]);
     let id = c.s.open_sessions()["1"].id.clone();
@@ -218,6 +233,7 @@ fn warnings() {
         no: 1,
         model: model(size, tech, 1000),
         bought: String::new(),
+        place: String::new(),
         note: String::new(),
         fresh: false,
         retired: false,

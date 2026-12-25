@@ -56,10 +56,10 @@ impl Window {
 fn walk(name: &'static str, size: [f32; 2], theme: egui::Theme) {
     let mut w = Window::demo(name, size, theme);
     assert_eq!(["1", "2", "3", "4", "A"].map(|s| w.number_in(s)), [Some(3), Some(1), Some(6), None, Some(12)]);
-    assert!(w.sees("connected, NiMH") && w.sees("Click a battery"));
+    assert!(w.sees("connected, NiMH") && w.sees("What is ready when") && w.sees("empty about"));
     w.shot("charger");
     // the picture of the battery opens its curves
-    let at = w.h.get_by_label("Slot 2").rect().center() + egui::vec2(0.0, 90.0);
+    let at = w.h.get_by_label("Slot 2").rect().left_center() - egui::vec2(30.0, -60.0);
     for pressed in [true, false] {
         w.h.event(egui::Event::PointerMoved(at));
         w.h.event(egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() });
@@ -68,7 +68,7 @@ fn walk(name: &'static str, size: [f32; 2], theme: egui::Theme) {
     assert!(w.sees("Voltage, V") && w.sees("Cycle since"));
     w.shot("curves");
     w.click("All about it");
-    assert!(w.sees("Capacity over its life") && w.sees("brand new when added"));
+    assert!(w.sees("Capacity over its life") && w.sees("brand new") && w.sees("discharged with 0.2"));
     w.shot("battery");
     w.click("Edit");
     w.shot("edit");

@@ -23,10 +23,10 @@ pub fn fill(s: &Shared) -> Result<()> {
     let volt = st.save_model(&model("Voltina", "Power", "AA", "NiMH", 2600))?;
     let small = st.save_model(&model("Acme", "Ready", "AAA", "NiMH LSD", 800))?;
     let block = st.save_model(&model("Voltina", "Block", "9V", "NiMH", 200))?;
-    st.add(&acme, 4, 1, true, "2025-03", "")?;
-    st.add(&volt, 3, 5, false, "", "torch")?;
-    st.add(&small, 4, 8, false, "", "")?;
-    st.add(&block, 1, 12, false, "", "smoke detector")?;
+    st.add(&acme, 4, 1, true, "2025-03", "", "")?;
+    st.add(&volt, 3, 5, false, "", "torch", "bought second-hand")?;
+    st.add(&small, 4, 8, false, "", "remote control", "")?;
+    st.add(&block, 1, 12, false, "", "smoke detector", "")?;
     // some cycles in the past year, each a bit weaker
     let start = now() - 330.0 * 86400.0;
     for (month, factor) in [1.0, 0.99, 0.97, 0.96, 0.93, 0.91].iter().enumerate() {

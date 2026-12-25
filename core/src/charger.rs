@@ -84,28 +84,33 @@ pub fn parse(p: &[u8]) -> Option<State> {
 
 /// Cuts the byte stream into packets.
 #[derive(Default)]
-pub struct Splitter(Vec<u8>);
+pub struct Splitter {
+    buf: Vec<u8>,
+    /// There was at least one good packet.
+    pub found: bool,
+}
 
 impl Splitter {
     pub fn feed(&mut self, data: &[u8]) -> Vec<State> {
-        self.0.extend_from_slice(data);
+        self.buf.extend_from_slice(data);
         let mut out = Vec::new();
         loop {
-            let Some(i) = self.0.windows(MAGIC.len()).position(|w| w == MAGIC) else {
-                let keep = self.0.len().min(MAGIC.len() - 1);
-                self.0.drain(..self.0.len() - keep);
+            let Some(i) = self.buf.windows(MAGIC.len()).position(|w| w == MAGIC) else {
+                let keep = self.buf.len().min(MAGIC.len() - 1);
+                self.buf.drain(..self.buf.len() - keep);
                 return out;
             };
-            self.0.drain(..i);
-            if self.0.len() < SIZE {
+            self.buf.drain(..i);
+            if self.buf.len() < SIZE {
                 return out;
             }
-            match parse(&self.0[..SIZE]) {
+            match parse(&self.buf[..SIZE]) {
                 Some(s) => {
                     out.push(s);
-                    self.0.drain(..SIZE);
+                    self.found = true;
+                    self.buf.drain(..SIZE);
                 }
-                None => drop(self.0.drain(..1)), // damaged: look for the next start
+                None => drop(self.buf.drain(..1)), // damaged: look for the next start
             }
         }
     }

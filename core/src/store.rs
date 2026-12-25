@@ -65,6 +65,8 @@ pub struct Battery {
     pub no: i64,
     pub model: Model,
     pub bought: String,
+    /// What it is used in: "torch", "kids' camera".
+    pub place: String,
     pub note: String,
     /// Brand new when it was added. Otherwise it has a past that nobody recorded: that can explain a low capacity, and the
     /// number of charges is only "at least".
@@ -490,6 +492,7 @@ impl Store {
                     no: b.get("no")?.as_i64()?,
                     model: models.get(b.get("model")?.as_str()?)?.clone(),
                     bought: text("bought"),
+                    place: text("place"),
                     note: text("note"),
                     fresh: b.get("fresh") == Some(&Value::Bool(true)),
                     retired: b.get("retired") == Some(&Value::Bool(true)),
@@ -511,7 +514,8 @@ impl Store {
     }
 
     /// New batteries of one type, numbered one after the other. All of them or none.
-    pub fn add(&mut self, model: &str, count: i64, first: i64, fresh: bool, bought: &str, note: &str) -> Result<Vec<Battery>> {
+    #[allow(clippy::too_many_arguments)] // one for every field of the form
+    pub fn add(&mut self, model: &str, count: i64, first: i64, fresh: bool, bought: &str, place: &str, note: &str) -> Result<Vec<Battery>> {
         if self.models()?.iter().all(|m| m.id != model) {
             return Err("no such type".into());
         }
@@ -523,7 +527,11 @@ impl Store {
             let mut ids = Vec::new();
             for no in numbers {
                 let id = random_id()?;
-                s.put("battery", &id, json!({"no": no, "model": model, "bought": bought, "note": note, "fresh": fresh, "retired": false}))?;
+                s.put(
+                    "battery",
+                    &id,
+                    json!({"no": no, "model": model, "bought": bought, "place": place, "note": note, "fresh": fresh, "retired": false}),
+                )?;
                 ids.push(id);
             }
             Ok(ids)
@@ -540,7 +548,7 @@ impl Store {
         if self.models()?.iter().all(|m| m.id != b.model.id) {
             return Err("no such type".into());
         }
-        let data = json!({"no": b.no, "model": b.model.id, "bought": b.bought, "note": b.note, "fresh": b.fresh, "retired": b.retired});
+        let data = json!({"no": b.no, "model": b.model.id, "bought": b.bought, "place": b.place, "note": b.note, "fresh": b.fresh, "retired": b.retired});
         self.together(|s| s.put("battery", &b.id, data))
     }
 
@@ -569,6 +577,19 @@ impl Store {
 
     pub fn samples(&self, session: &str) -> Result<Vec<Sample>> {
         self.query("SELECT * FROM sample WHERE session=? ORDER BY t", [session], sample)
+    }
+
+    /// The average current, in A, a capacity was measured with. A higher one gets less out of the same battery, so only
+    /// measurements with a similar current can be compared.
+    pub fn measured_with(&self, session: &str) -> Result<Option<f64>> {
+        let sql = "SELECT min(t), max(t), max(discharged) FROM sample WHERE session=? AND mode='Discharging'";
+        let (from, to, out): (Option<f64>, Option<f64>, Option<f64>) =
+            self.db.query_row(sql, [session], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+        Ok(from
+            .zip(to)
+            .zip(out)
+            .filter(|((from, to), out)| to - from > 600.0 && *out > 0.0)
+            .map(|((from, to), out)| out / 1000.0 / ((to - from) / 3600.0)))
     }
 
     /// The newest measured capacity of every battery.

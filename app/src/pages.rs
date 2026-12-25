@@ -2,11 +2,19 @@
 use crate::draw::{self, BLUE, GREEN, ORANGE, RED, bar, card, dim, duration, health, strong_button, when};
 use crate::forms::Form;
 use crate::{App, Page};
-use battery_core::charger::{SLOTS, Slot};
+use battery_core::charger::{SLOTS, Slot, State};
 use battery_core::port::Cable;
 use battery_core::store::{Battery, Session, warning};
 use eframe::egui::{self, Align, Color32, Layout, RichText, Sense, Ui, pos2, vec2};
 use egui_extras::{Column, TableBuilder};
+use std::collections::BTreeMap;
+
+/// Height of a slot's card, inside.
+const CARD: f32 = 158.0;
+
+fn dim_color() -> Color32 {
+    Color32::GRAY
+}
 
 pub fn label(b: &Battery) -> String {
     format!("{} {}", b.model.vendor, b.model.name).trim().to_string()
@@ -118,15 +126,23 @@ impl App {
             (l.state.clone(), l.at.is_some_and(|t| crate::work::now() - t < 6.0))
         };
         let open = self.shared.store().open_sessions().clone();
-        let gap = 14.0;
-        let unit = ((ui.available_width() - 5.0 * gap) / 5.5).clamp(96.0, 190.0);
+        // as on the charger: 1 to 4 on top, A and B below, and its display between them
+        let gap = 12.0;
+        let unit = (ui.available_width() - 3.0 * gap) / 4.0;
+        let chemistry = state.as_ref().map_or("NiMH", |s| s.chemistry);
+        let live = |i: usize| state.as_ref().filter(|_| fresh).and_then(|s| s.slots.get(i));
+        ui.spacing_mut().item_spacing.y = gap;
         ui.horizontal_top(|ui| {
             ui.spacing_mut().item_spacing.x = gap;
-            for (i, name) in SLOTS.iter().enumerate() {
-                let live = state.as_ref().filter(|_| fresh).and_then(|s| s.slots.get(i));
-                let chemistry = state.as_ref().map_or("NiMH", |s| s.chemistry);
-                self.slot(ui, name, if i < 4 { unit } else { unit * 0.75 }, live, open.get(*name), chemistry);
+            for (i, name) in SLOTS[..4].iter().enumerate() {
+                self.slot(ui, name, unit, live(i), open.get(*name), chemistry);
             }
+        });
+        ui.horizontal_top(|ui| {
+            ui.spacing_mut().item_spacing.x = gap;
+            self.slot(ui, "A", unit, live(4), open.get("A"), chemistry);
+            self.display(ui, 2.0 * unit + gap, state.as_ref().filter(|_| fresh), &open);
+            self.slot(ui, "B", unit, live(5), open.get("B"), chemistry);
         });
         ui.add_space(6.0);
         let shown = self.session.clone().and_then(|id| self.data.sessions.iter().find(|s| s.id == id).cloned());
@@ -158,68 +174,83 @@ impl App {
         let r = ui.scope_builder(egui::UiBuilder::new().id_salt(("slot", name)).sense(Sense::click()), |ui| {
             frame.show(ui, |ui| {
                 ui.set_width(width - 22.0);
-                ui.set_min_height(345.0);
-                ui.vertical_centered(|ui| {
-                    ui.spacing_mut().item_spacing.y = 5.0;
-                    ui.label(RichText::new(format!("Slot {name}")).small().color(dim(ui)));
+                ui.set_min_height(CARD);
+                ui.horizontal_top(|ui| {
+                    ui.spacing_mut().item_spacing = vec2(10.0, 3.0);
                     let block = name >= "A";
-                    let size = if block { vec2(62.0, 104.0) } else { vec2(62.0, 168.0) };
-                    let (area, _) = ui.allocate_exact_size(vec2(size.x, 168.0), Sense::hover());
-                    let area = egui::Rect::from_min_size(pos2(area.left(), area.bottom() - size.y), size);
-                    let Some(cur) = cur else {
-                        draw::battery(ui, area, 0.0, GREEN, block, 0.0);
-                        ui.label(RichText::new("empty").color(dim(ui)));
-                        return;
+                    let size = b.as_ref().map_or(if block { "9V" } else { "AA" }, |b| &b.model.size);
+                    // their real proportions, more or less
+                    let size = match size {
+                        "AAA" => vec2(34.0, 124.0),
+                        "C" => vec2(68.0, 138.0),
+                        "D" => vec2(82.0, 150.0),
+                        "9V" => vec2(66.0, 122.0),
+                        _ => vec2(46.0, 140.0),
                     };
-                    let (level, color, moving, word) = self.look(cur, b.as_ref());
-                    draw::battery(ui, area, level, color, block, if live.is_some() { moving } else { 0.0 });
-                    if cur.mode == "Ready" {
+                    let (area, _) = ui.allocate_exact_size(vec2(size.x.max(52.0), CARD), Sense::hover());
+                    let area = egui::Rect::from_center_size(area.center(), size);
+                    let look = cur.map(|c| self.look(c, b.as_ref()));
+                    match &look {
+                        Some((level, color, moving, _)) => {
+                            draw::battery(ui, area, *level, *color, block, if live.is_some() { *moving } else { 0.0 })
+                        }
+                        None => draw::battery(ui, area, 0.0, GREEN, block, 0.0),
+                    }
+                    if cur.is_some_and(|c| c.mode == "Ready") {
                         tick(ui, area);
                     }
-                    match &b {
-                        Some(b) => {
-                            ui.label(RichText::new(b.no.to_string()).size(22.0).strong());
-                            ui.add(egui::Label::new(RichText::new(label(b)).small().color(dim(ui))).truncate());
-                        }
-                        None => {
-                            // on its own line: the store must be free again when the button wants to change something
-                            let guess = self.shared.store().guess(name).map(String::from);
-                            if let Some(g) = self.data.battery(guess.as_deref()).cloned() {
-                                if ui.add(strong_button(&format!("Still {}?", g.no))).clicked() {
-                                    let id = cur.id.clone();
-                                    self.act(|s| s.assign(&id, Some(&g.id)));
+                    ui.vertical(|ui| {
+                        ui.label(RichText::new(format!("Slot {name}")).small().color(dim(ui)));
+                        let (Some(cur), Some((_, color, _, word))) = (cur, look) else {
+                            ui.label(RichText::new("empty").color(dim(ui)));
+                            return;
+                        };
+                        match &b {
+                            Some(b) => {
+                                ui.label(RichText::new(b.no.to_string()).size(22.0).strong());
+                                let text = if b.place.is_empty() { label(b) } else { b.place.clone() };
+                                ui.add(egui::Label::new(RichText::new(text).small().color(dim(ui))).truncate()).on_hover_text(label(b));
+                            }
+                            None => {
+                                // on its own line: the store must be free again when the button wants to change something
+                                let guess = self.shared.store().guess(name).map(String::from);
+                                if let Some(g) = self.data.battery(guess.as_deref()).cloned() {
+                                    if ui.add(strong_button(&format!("Still {}?", g.no))).clicked() {
+                                        let id = cur.id.clone();
+                                        self.act(|s| s.assign(&id, Some(&g.id)));
+                                    }
+                                    pick |= ui.button("Another one").clicked();
+                                } else {
+                                    pick |= ui.add(strong_button("Which battery?")).clicked();
                                 }
-                                pick |= ui.button("Another one").clicked();
-                            } else {
-                                pick |= ui.add(strong_button(if block { "Which?" } else { "Which battery?" })).clicked();
                             }
                         }
-                    }
-                    if let Some(w) = &warn {
-                        ui.label(RichText::new(&w.text).small().strong().color(if w.dangerous { RED } else { ORANGE }));
-                    }
-                    if cur.mode == "Error" {
-                        ui.label(
-                            RichText::new("The charger refuses it. Take it out and look what is printed on it.")
-                                .small()
-                                .strong()
-                                .color(RED),
-                        );
-                        return;
-                    }
-                    let out = cur.mode == "Discharging";
-                    ui.label(RichText::new(format!("{:.0} mAh", if out { cur.discharged } else { cur.charged })).size(19.0));
-                    ui.label(RichText::new(word).color(color));
-                    let program =
-                        cur.program.as_deref().filter(|p| *p != "Charge").map(|p| format!("{}, ", p.to_uppercase())).unwrap_or_default();
-                    let mut small = format!("{program}{}", duration(cur.minutes));
-                    if let Some(s) = live {
-                        small = format!("{:.2} V, {:.2} A\n{small}", s.volts, s.amps);
-                    }
-                    ui.label(RichText::new(small).small().color(dim(ui)));
-                    if let Some(c) = cur.capacity {
-                        ui.label(RichText::new(format!("holds {c:.0} mAh")).small().strong());
-                    }
+                        if let Some(w) = &warn {
+                            ui.label(RichText::new(&w.text).small().strong().color(if w.dangerous { RED } else { ORANGE }));
+                        }
+                        if cur.mode == "Error" {
+                            ui.label(
+                                RichText::new("The charger refuses it. Take it out and look what is printed on it.")
+                                    .small()
+                                    .strong()
+                                    .color(RED),
+                            );
+                            return;
+                        }
+                        let out = cur.mode == "Discharging";
+                        ui.label(RichText::new(format!("{:.0} mAh", if out { cur.discharged } else { cur.charged })).size(18.0));
+                        ui.label(RichText::new(word).color(color));
+                        if let Some(s) = live {
+                            ui.label(RichText::new(format!("{:.2} V, {:.2} A", s.volts, s.amps)).small().color(dim(ui)));
+                        }
+                        let program = cur
+                            .program
+                            .as_deref()
+                            .filter(|p| *p != "Charge")
+                            .map(|p| format!("{}, ", p.to_uppercase()))
+                            .unwrap_or_default();
+                        ui.label(RichText::new(format!("{program}{}", duration(cur.minutes))).small().color(dim(ui)));
+                    });
                 });
             })
         });
@@ -233,6 +264,89 @@ impl App {
                 self.session = if chosen { None } else { Some(c.id.clone()) };
             }
             hit.on_hover_cursor(egui::CursorIcon::PointingHand);
+        }
+    }
+
+    /// Between A and B, where the charger has its display: when what is ready.
+    fn display(&self, ui: &mut Ui, width: f32, live: Option<&State>, open: &BTreeMap<String, Session>) {
+        card(ui).fill(ui.visuals().extreme_bg_color).inner_margin(egui::Margin::symmetric(18, 11)).show(ui, |ui| {
+            ui.set_width(width - 38.0);
+            ui.set_min_height(CARD - 2.0);
+            ui.vertical(|ui| {
+                // low lines: there can be six of them
+                ui.spacing_mut().item_spacing.y = 4.0;
+                ui.spacing_mut().interact_size.y = 18.0;
+                let lines: Vec<(&str, &Session, String, Color32)> = SLOTS
+                    .iter()
+                    .filter_map(|&n| {
+                        let s = open.get(n)?;
+                        let amps = live.and_then(|l| l.slots.iter().find(|x| x.name == n)).map_or(0.0, |x| x.amps);
+                        let (text, color) = self.outlook(s, amps);
+                        Some((n, s, text, color))
+                    })
+                    .collect();
+                if lines.is_empty() {
+                    ui.add_space(CARD * 0.3);
+                    ui.vertical_centered(|ui| {
+                        ui.label(RichText::new("Nothing in the charger").size(18.0).color(dim(ui)));
+                        ui.label(RichText::new("Put batteries in and start a program there.").small().color(dim(ui)));
+                    });
+                    return;
+                }
+                let done = lines.iter().all(|l| matches!(&*l.1.mode, "Ready" | "Error"));
+                ui.label(
+                    RichText::new(if done { "Everything is ready" } else { "What is ready when" }).size(18.0).strong().color(if done {
+                        GREEN
+                    } else {
+                        ui.visuals().text_color()
+                    }),
+                );
+                for (n, s, text, color) in lines {
+                    ui.horizontal(|ui| {
+                        let no = self.data.battery(s.battery.as_deref()).map_or(format!("slot {n}"), |b| b.no.to_string());
+                        ui.add_sized([54.0, 18.0], egui::Label::new(RichText::new(no).strong()).halign(Align::Min));
+                        ui.add(egui::Label::new(RichText::new(text).color(color)).truncate());
+                    });
+                }
+            });
+        });
+    }
+
+    /// What comes next for this battery, and about when. Its capacity is known at best from the last measurement, and how
+    /// much was left in it is not known at all: a battery that was not empty is ready earlier.
+    fn outlook(&self, s: &Session, amps: f64) -> (String, Color32) {
+        let b = self.data.battery(s.battery.as_deref());
+        let known = s.capacity.or_else(|| b.and_then(|b| self.data.capacities.get(&b.id).copied()));
+        let capacity = known.or(b.map(|b| b.model.rated as f64));
+        let measuring = matches!(s.program.as_deref(), Some("Cycle" | "Alive"));
+        let at = |mah: f64| (amps > 0.01).then(|| draw::clock(crate::work::now() + (mah / 1000.0 / amps).max(0.0) * 3600.0));
+        match &*s.mode {
+            "Ready" => match s.capacity {
+                Some(c) => (format!("ready, holds {c:.0} mAh"), GREEN),
+                None => ("ready".into(), GREEN),
+            },
+            "Error" => ("refused, take it out!".into(), RED),
+            "Charging" if measuring && s.capacity.is_none() => ("charging, then it is measured".into(), BLUE),
+            "Charging" => {
+                let left = capacity.map(|c| c * 1.12 - s.charged);
+                match left.filter(|l| *l > 0.0).and_then(&at) {
+                    // after a full discharge the start is known
+                    Some(t) if s.capacity.is_some() => {
+                        (format!("measured {:.0} mAh, full about {t}", s.capacity.unwrap_or_default()), BLUE)
+                    }
+                    Some(t) => (format!("full about {t}, or earlier"), BLUE),
+                    None if left.is_some_and(|l| l <= 0.0) => ("almost full".into(), BLUE),
+                    None => ("charging".into(), BLUE),
+                }
+            }
+            "Discharging" => {
+                let then = if s.program.as_deref() == Some("Discharge") { "" } else { ", then it is charged" };
+                match capacity.map(|c| c - s.discharged).filter(|l| *l > 0.0).and_then(&at) {
+                    Some(t) => (format!("empty about {t}{then}"), ORANGE),
+                    None => (format!("almost empty{then}"), ORANGE),
+                }
+            }
+            _ => ("waiting".into(), dim_color()),
         }
     }
 
@@ -299,7 +413,7 @@ impl App {
             }
             ui.add(
                 egui::TextEdit::singleline(&mut self.find)
-                    .hint_text("Find: number, vendor, size ...")
+                    .hint_text("Find: number, vendor, torch ...")
                     .desired_width(260.0)
                     .margin(vec2(10.0, 6.0)),
             );
@@ -331,7 +445,7 @@ impl App {
                 ui,
                 "batteries",
                 &columns,
-                &["No.", "Battery", "Size", "Health", "Charges", "Last time", "Note"],
+                &["No.", "Battery", "Size", "Health", "Charges", "Last time", "Used in"],
                 seen.len(),
                 |row, i| {
                     let b = &seen[i];
@@ -344,8 +458,11 @@ impl App {
                     row.col(|ui| drop(ui.label(faded(ui, count(b, n)))));
                     row.col(|ui| drop(ui.label(RichText::new(if n > 0 { when(last) } else { "never".into() }).color(dim(ui)))));
                     row.col(|ui| {
-                        let text = if b.retired { format!("retired. {}", b.note) } else { b.note.clone() };
-                        ui.add(egui::Label::new(RichText::new(text).color(dim(ui))).truncate());
+                        let text = if b.retired { "retired" } else { &b.place };
+                        let r = ui.add(egui::Label::new(faded(ui, text.into())).truncate());
+                        if !b.note.is_empty() {
+                            r.on_hover_text(&b.note);
+                        }
                     });
                     if row.response().clicked() {
                         go = Some(b.id.clone());
@@ -366,7 +483,7 @@ impl App {
             let part = c / b.model.rated as f64;
             let (color, _) = health(part);
             bar(ui, part as f32, color, 90.0);
-            ui.label(format!("{:.0} %", part * 100.0));
+            ui.label(percent(part));
             ui.label(RichText::new(format!("{c:.0} mAh")).color(dim(ui)));
         } else {
             ui.label(RichText::new("not measured yet").color(dim(ui)));
@@ -387,6 +504,12 @@ impl App {
             ui.label(
                 RichText::new(format!("{}, {}, {} mAh, {}", label(&b), b.model.size, b.model.rated, tech(&b.model.tech))).color(dim(ui)),
             );
+            if !b.place.is_empty() {
+                tag(ui, &b.place, BLUE);
+            }
+            if b.retired {
+                tag(ui, "retired", ORANGE);
+            }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if ui.button("Edit").clicked() {
                     self.form = Form::edit(&b);
@@ -397,27 +520,36 @@ impl App {
         card(ui).show(ui, |ui| {
             ui.set_width(ui.available_width());
             let into: f64 = sessions.iter().map(|s| s.charged).sum();
+            let with = sessions.iter().find(|s| s.capacity.is_some()).and_then(|s| self.shared.store().measured_with(&s.id).ok()?);
             let facts = |ui: &mut Ui| {
                 match measured.last() {
                     Some(&(t, c)) => {
                         let part = c / b.model.rated as f64;
                         let (color, word) = health(part);
-                        ui.label(RichText::new(format!("{:.0} %", part * 100.0)).size(44.0).strong().color(color));
+                        ui.label(RichText::new(percent(part)).size(44.0).strong().color(color));
                         ui.label(format!("{word}: holds {c:.0} of {} mAh", b.model.rated));
-                        ui.label(RichText::new(format!("measured {}", when(t))).color(dim(ui)));
+                        let with = with.map(|a| format!(", discharged with {a:.2} A")).unwrap_or_default();
+                        ui.label(RichText::new(format!("measured {}{with}", when(t))).color(dim(ui)));
                     }
                     None => {
                         ui.label(RichText::new("Not measured yet").size(22.0));
                         ui.label(RichText::new("Start CYCLE on the charger to find out how much it really holds.").color(dim(ui)));
                     }
                 }
-                ui.add_space(6.0);
-                ui.label(format!("{} charges, {:.1} Ah altogether", count(&b, sessions.len()), into / 1000.0));
-                let mut more = vec![if b.fresh { "brand new when added" } else { "used before it was added" }.to_string()];
-                more.extend((!b.bought.is_empty()).then(|| format!("bought {}", b.bought)));
-                more.extend((!b.note.is_empty()).then(|| b.note.clone()));
-                more.extend(b.retired.then(|| "retired".to_string()));
-                ui.label(RichText::new(more.join(", ")).color(dim(ui)));
+                ui.add_space(8.0);
+                egui::Grid::new("facts").num_columns(2).spacing(vec2(18.0, 5.0)).show(ui, |ui| {
+                    let mut row = |name: &str, text: &str| {
+                        if !text.is_empty() {
+                            ui.label(RichText::new(name).color(dim(ui)));
+                            ui.label(text);
+                            ui.end_row();
+                        }
+                    };
+                    row("Charges", &format!("{}, {:.1} Ah altogether", count(&b, sessions.len()), into / 1000.0));
+                    row("When added", if b.fresh { "brand new" } else { "used before" });
+                    row("Bought", &b.bought);
+                    row("Note", &b.note);
+                });
             };
             if measured.len() > 1 {
                 ui.columns(2, |c| {
@@ -438,7 +570,7 @@ impl App {
     pub fn history(&mut self, ui: &mut Ui) {
         ui.add(
             egui::TextEdit::singleline(&mut self.find)
-                .hint_text("Find: number, vendor, size ...")
+                .hint_text("Find: number, vendor, torch ...")
                 .desired_width(260.0)
                 .margin(vec2(10.0, 6.0)),
         );
@@ -647,7 +779,7 @@ fn table(ui: &mut Ui, id: &str, widths: &[f32], titles: &[&str], n: usize, mut r
 }
 
 pub fn hit(b: &Battery, find: &str) -> bool {
-    let all = format!("{} {} {} {} {}", label(b), b.model.size, tech(&b.model.tech), b.bought, b.note).to_lowercase();
+    let all = format!("{} {} {} {} {} {}", label(b), b.model.size, tech(&b.model.tech), b.bought, b.place, b.note).to_lowercase();
     find.to_lowercase().split_whitespace().all(|w| {
         if w.bytes().all(|c| c.is_ascii_digit()) {
             b.no.to_string().starts_with(w) || b.model.rated.to_string() == w
@@ -655,4 +787,19 @@ pub fn hit(b: &Battery, find: &str) -> bool {
             all.contains(w)
         }
     })
+}
+
+/// Rounded down: 59.9 % is not yet the 60 % where the color changes.
+fn percent(part: f64) -> String {
+    format!("{:.0} %", (part * 100.0).floor())
+}
+
+/// A short word that should be seen.
+fn tag(ui: &mut Ui, text: &str, color: Color32) {
+    egui::Frame::new()
+        .fill(color.gamma_multiply(0.25))
+        .stroke(egui::Stroke::new(1.0, color))
+        .corner_radius(8)
+        .inner_margin(egui::Margin::symmetric(10, 4))
+        .show(ui, |ui| ui.label(text));
 }

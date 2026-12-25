@@ -117,6 +117,13 @@ pub fn when(t: f64) -> String {
     }
 }
 
+/// A time in the next days.
+pub fn clock(t: f64) -> String {
+    let Some(d) = chrono::DateTime::from_timestamp(t as i64, 0) else { return "?".into() };
+    let d = d.with_timezone(&chrono::Local);
+    d.format(if d.date_naive() == chrono::Local::now().date_naive() { "%H:%M" } else { "%a %H:%M" }).to_string()
+}
+
 pub fn duration(minutes: i64) -> String {
     if minutes < 60 { format!("{minutes} min") } else { format!("{}:{:02} h", minutes / 60, minutes % 60) }
 }
