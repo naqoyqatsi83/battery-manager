@@ -26,6 +26,13 @@ class ChargerTest {
         assertEquals(listOf("", "", "", "1 min"), listOf(b.name, b.place, b.warn, b.numbers()))
     }
 
+    @Test fun aResultStaysAForecastDoesNot() {
+        val a = Charger.read(text(114), 0)!!.slots[0]
+        assertEquals(listOf("empty about 19:56", ""), listOf(a.next(true), a.next(false)))
+        val done = """{"ago":500,"fresh":false,"slots":[{"slot":"1","word":"full","next":"ready, holds 606 mAh","done":true}]}"""
+        assertEquals("ready, holds 606 mAh", Charger.read(done, 0)!!.slots[0].next(false))
+    }
+
     @Test fun nonsenseIsIgnored() {
         for (wrong in listOf("", "x", "{}", "[]", """{"slots":5}""", """{"slots":[1]}""")) assertNull(wrong, Charger.read(wrong, 0))
         // from a later version

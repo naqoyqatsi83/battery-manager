@@ -87,8 +87,7 @@ class ChargerView(context: Context) : LinearLayout(context) {
             put(where, listOf("Slot ${s.slot}", s.name, s.place).filter { it.isNotEmpty() }.joinToString())
             put(state, "${s.word}, ${s.mah} mAh")
             state.setTextColor(ink(s.color))
-            // when it is ready was calculated for then
-            put(next, if (live) s.next else "")
+            put(next, s.next(live))
             put(numbers, s.numbers())
             numbers.setTextColor(if (s.fast) ink("orange") else plain)
             numbers.alpha = if (s.fast) 1f else DIM

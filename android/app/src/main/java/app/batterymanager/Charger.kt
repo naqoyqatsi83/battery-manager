@@ -17,7 +17,9 @@ class Slot(j: JSONObject) {
     val level = j.optInt("level").coerceIn(0, 100)
     val color = j.text("color")
     val word = j.text("word")
-    val next = j.text("next")
+    private val next = j.text("next")
+    /** It has finished: `next` is its result. Versions before don't say it. */
+    private val done = j.optBoolean("done")
     val program = j.text("program")
     val mah = j.optInt("mah")
     val time = j.text("time")
@@ -26,6 +28,9 @@ class Slot(j: JSONObject) {
     val fast = j.optBoolean("fast")
     val warn = j.text("warn")
     val danger = j.optBoolean("danger")
+
+    /** What comes next was calculated for then, so it goes when it is old. A result stays. */
+    fun next(live: Boolean) = if (live || done) next else ""
 
     /** "1.21 V, 0.13 A, CYCLE, 1:08 h"; no voltage when the charger isn't heard. */
     fun numbers() = listOfNotNull(

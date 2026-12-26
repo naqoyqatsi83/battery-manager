@@ -112,6 +112,8 @@ pub fn for_phone(ago: Option<f64>, state: Option<&State>, open: &BTreeMap<String
             "color": match color { GREEN => "green", ORANGE => "orange", RED => "red", _ => "blue" },
             "word": if live.is_some_and(Slot::trickle) { "full, being topped up".into() } else { word },
             "next": next,
+            // a result, not a forecast: still true when nobody hears the charger any more
+            "done": s.mode == "Ready",
             "program": s.program,
             "mah": (if s.mode == "Discharging" { s.discharged } else { s.charged }).round(),
             "time": draw::duration(s.minutes),
@@ -171,6 +173,13 @@ mod tests {
         // the charger is gone: no voltage any more, the rest stays
         let old = for_phone(Some(500.0), None, s.open_sessions(), &known(&s));
         assert_eq!((&old["fresh"], &old["slots"][0]["volts"], &old["slots"][0]["mah"]), (&json!(false), &Value::Null, &json!(50.0)));
+        assert_eq!(old["slots"][0]["done"], json!(false));
+        // what was measured stays true, unlike the time when it is ready
+        let mut open = s.open_sessions().clone();
+        let ready = open.get_mut("1").unwrap();
+        (ready.mode, ready.capacity) = ("Ready".into(), Some(606.0));
+        let old = for_phone(Some(500.0), None, &open, &known(&s));
+        assert_eq!((&old["slots"][0]["done"], &old["slots"][0]["next"]), (&json!(true), &json!("ready, holds 606 mAh")));
         assert_eq!(for_phone(None, None, &BTreeMap::new(), &Known::default())["ago"], Value::Null);
         // all slots with the longest texts still fit into a message
         let all = state(&["1", "2", "3", "4", "A", "B"].map(|n| one(n, "Discharging", 50.0)));
