@@ -1064,6 +1064,29 @@ impl Store {
         Ok(Some((id_of(&ids), self.open.values().map(one).collect::<Vec<_>>().join(", "))))
     }
 
+    /// The batteries in the charger that are finished or were refused: the id of the charge, and what to say.
+    pub fn finished(&self) -> Result<Vec<(String, String)>> {
+        let done: Vec<&Session> = self.open.values().filter(|s| matches!(&*s.mode, "Ready" | "Error")).collect();
+        if done.is_empty() {
+            return Ok(Vec::new());
+        }
+        let batteries = self.batteries()?;
+        let one = |s: &&Session| {
+            let name = batteries
+                .iter()
+                .find(|b| Some(&b.id) == s.battery.as_ref())
+                .map_or(format!("The battery in slot {}", s.slot), |b| format!("Battery {} in slot {}", b.no, s.slot));
+            let what = match (&*s.mode, s.capacity, s.program.as_deref()) {
+                ("Error", _, _) => "was refused".into(),
+                (_, Some(c), _) => format!("holds {c:.0} mAh"),
+                (_, _, Some("Discharge")) => "is empty".into(),
+                _ => "is ready".into(),
+            };
+            (s.id.clone(), format!("{name} {what}"))
+        };
+        Ok(done.iter().map(one).collect())
+    }
+
     pub fn dismiss_scan(&self, id: i64) -> Result<()> {
         self.db.execute("UPDATE scan SET problem=NULL WHERE id=?", [id])?;
         Ok(())

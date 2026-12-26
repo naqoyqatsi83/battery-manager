@@ -37,7 +37,7 @@ class Listener : Service() {
         fun follow(c: Context) {
             val link = Link.get(c)
             val i = Intent(c, Listener::class.java)
-            try { if (link.background && link.key() != null) c.startForegroundService(i) else c.stopService(i) }
+            try { if (link.background && link.paired) c.startForegroundService(i) else c.stopService(i) }
             catch (e: IllegalStateException) { Log.w("Batteries", "not allowed to listen in the background: $e") }
         }
     }

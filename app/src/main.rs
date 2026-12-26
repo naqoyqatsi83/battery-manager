@@ -39,6 +39,7 @@ pub struct Data {
     conflicts: Vec<(Battery, Battery)>,
     scan: Option<(i64, f64, String, String)>,
     folder: String,
+    dates: draw::Dates,
     /// Remind that no phone is paired; until somebody says that it stays that way.
     ask_phone: bool,
     /// Nobody has decided yet whether the recorder starts at login.
@@ -51,15 +52,28 @@ impl Data {
     }
 }
 
+/// What is open: a step for the mouse's buttons back and forward.
+#[derive(Clone, PartialEq, Eq)]
+struct Place {
+    page: Page,
+    battery: Option<String>,
+    chosen: Vec<String>,
+}
+
 pub struct App {
     shared: Arc<work::Shared>,
     data: Data,
     page: Page,
     /// The battery whose life is shown, instead of the list.
     battery: Option<String>,
-    /// The charge whose curves are shown.
-    session: Option<String>,
-    curves: Option<draw::Curves>,
+    /// The charges whose curves are shown. In the charger there can be several, one below the other.
+    chosen: Vec<String>,
+    curves: Vec<draw::Curves>,
+    here: Place,
+    back: Vec<Place>,
+    forward: Vec<Place>,
+    /// The lists that are sorted by another column than usual, `true`: the largest first.
+    order: HashMap<&'static str, (usize, bool)>,
     /// Just taken out of the history: can be undone until the page is left.
     undo: Option<Session>,
     /// The history shows what was removed.
@@ -82,8 +96,12 @@ impl App {
             data: Data::default(),
             page: Page::Charger,
             battery: None,
-            session: None,
-            curves: None,
+            chosen: Vec::new(),
+            curves: Vec::new(),
+            here: Place { page: Page::Charger, battery: None, chosen: Vec::new() },
+            back: Vec::new(),
+            forward: Vec::new(),
+            order: HashMap::new(),
             undo: None,
             show_removed: false,
             find: String::new(),
@@ -112,6 +130,7 @@ impl App {
                 conflicts: s.conflicts()?,
                 scan: s.open_scan()?,
                 folder: s.setting("folder")?.unwrap_or_default(),
+                dates: draw::Dates::named(&s.setting("dates")?.unwrap_or_default()),
                 ask_phone: s.setting("phone")?.is_none(),
                 ask_login: s.setting("login")?.is_none(),
             })
@@ -142,12 +161,57 @@ impl App {
     }
 
     fn go(&mut self, page: Page) {
-        (self.page, self.battery, self.session) = (page, None, None);
+        (self.page, self.battery) = (page, None);
+        self.chosen.clear();
         (self.undo, self.show_removed) = (None, false);
+    }
+
+    /// Remembers what was open before, if that has changed.
+    fn step(&mut self) {
+        // what was removed can be looked at, but isn't a place to go back to
+        let chosen = self.chosen.iter().filter(|id| self.data.sessions.iter().any(|s| s.id == **id)).cloned().collect();
+        let now = Place { page: self.page, battery: self.battery.clone(), chosen };
+        if now == self.here {
+            return;
+        }
+        let before = std::mem::replace(&mut self.here, now);
+        // another slot's curves are no step, but they are open again after coming back
+        if (before.page, &before.battery) != (self.page, &self.battery) || self.page != Page::Charger || self.battery.is_some() {
+            self.back.push(before);
+            self.forward.clear();
+        }
+    }
+
+    /// The buttons on the side of a mouse, and Alt with the arrows. Not with a form open: it would be lost.
+    fn travel(&mut self, ui: &egui::Ui) {
+        use egui::{Key, Modifiers, PointerButton};
+        if !matches!(self.form, forms::Form::None) {
+            return;
+        }
+        let [back, forward] = [(PointerButton::Extra1, Key::ArrowLeft), (PointerButton::Extra2, Key::ArrowRight)]
+            .map(|(b, k)| ui.input_mut(|i| i.pointer.button_pressed(b) | i.consume_key(Modifiers::ALT, k)));
+        if back == forward {
+            return;
+        }
+        let (from, to) = if back { (&mut self.back, &mut self.forward) } else { (&mut self.forward, &mut self.back) };
+        while let Some(mut p) = from.pop() {
+            // deleted in the meantime
+            let some = !p.chosen.is_empty();
+            p.chosen.retain(|id| self.data.sessions.iter().any(|s| s.id == *id));
+            let gone = p.battery.as_ref().is_some_and(|id| !self.data.by_id.contains_key(id)) || (some && p.chosen.is_empty());
+            if gone || p == self.here {
+                continue;
+            }
+            to.push(std::mem::replace(&mut self.here, p.clone()));
+            self.go(p.page);
+            (self.battery, self.chosen) = (p.battery, p.chosen);
+            return;
+        }
     }
 
     pub fn ui(&mut self, ui: &mut egui::Ui) {
         self.read();
+        self.travel(ui);
         egui::Panel::top("top")
             .show_separator_line(false)
             .frame(egui::Frame::new().fill(ui.visuals().panel_fill).inner_margin(egui::Margin::symmetric(20, 12)))
@@ -172,6 +236,7 @@ impl App {
                 );
             });
         self.forms(ui);
+        self.step();
     }
 }
 

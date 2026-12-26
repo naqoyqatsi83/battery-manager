@@ -2,6 +2,7 @@ package app.batterymanager
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.app.AlertDialog
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -11,6 +12,7 @@ import android.graphics.Paint
 import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
+import android.text.format.DateUtils
 import android.util.Size
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
@@ -34,7 +36,7 @@ import androidx.camera.view.PreviewView
 import java.util.concurrent.Executors
 import zxingcpp.BarcodeReader
 
-/** Pairs with the computer, and reads the stickers of the batteries in the charger. The connection itself is in Link. */
+/** Pairs with the computers, and reads the stickers of the batteries in the charger. The connection itself is in Link. */
 @SuppressLint("SetTextI18n")
 class MainActivity : ComponentActivity() {
     private lateinit var big: TextView
@@ -50,6 +52,10 @@ class MainActivity : ComponentActivity() {
     private lateinit var preview: PreviewView
     private lateinit var hint: TextView
     private lateinit var background: CheckBox
+    private lateinit var each: CheckBox
+    private lateinit var sound: CheckBox
+    private lateinit var light: Button
+    private var lit = false
     private val link by lazy { Link.get(this) }
     private val watch: () -> Unit = { show() }
     private val reading = Executors.newSingleThreadExecutor()
@@ -73,13 +79,14 @@ class MainActivity : ComponentActivity() {
         fun button(size: Float, action: () -> Unit) = Button(this).apply { isAllCaps = false; textSize = size; setPadding(2 * space, space, 2 * space, space); setOnClickListener { action() } }
         charger = button(22f) { scan(true) }.apply { text = "Scan the charger" }
         box.addView(charger, LinearLayout.LayoutParams(-2, -2).apply { topMargin = 2 * space })
-        pair = button(16f) { scan(false) }
+        pair = button(16f) { if (link.paired) computers() else scan(false) }
         box.addView(pair, LinearLayout.LayoutParams(-2, -2).apply { topMargin = 2 * space })
-        background = CheckBox(this).apply {
-            text = "Ask me when something changes in the charger"; textSize = 16f
-            setOnClickListener { link.background = isChecked; if (isChecked) allowNotices(); Listener.follow(this@MainActivity) }
-        }
-        box.addView(background, LinearLayout.LayoutParams(-2, -2).apply { topMargin = 2 * space })
+        val choices = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        fun choice(name: String, action: (Boolean) -> Unit) = CheckBox(this).apply { text = name; textSize = 16f; setOnClickListener { action(isChecked) } }.also(choices::addView)
+        background = choice("Tell me what happens in the charger") { link.background = it; if (it) allowNotices(); Listener.follow(this); show() }
+        each = choice("About every finished battery") { link.each = it }
+        sound = choice("With sound when finished") { link.sound = it }
+        box.addView(choices, LinearLayout.LayoutParams(-2, -2).apply { topMargin = 2 * space })
 
         preview = PreviewView(this)
         hint = text(18f).apply { setBackgroundColor(0xB0000000.toInt()); setTextColor(0xFFFFFFFF.toInt()) }
@@ -99,6 +106,9 @@ class MainActivity : ComponentActivity() {
                 addView(other, LinearLayout.LayoutParams(-2, -2).apply { bottomMargin = space })
                 addView(hint, LinearLayout.LayoutParams(-1, -2))
             }, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
+            light = button(16f) { shine(!lit) }
+            if (!packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_FLASH)) light.visibility = View.GONE
+            addView(light, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.END).apply { setMargins(space, space, space, space) })
         }
         plain = big.currentTextColor
         val version = text(14f).apply { alpha = .85f; text = "Version ${packageManager.getPackageInfo(packageName, 0).versionName}" }
@@ -112,14 +122,14 @@ class MainActivity : ComponentActivity() {
         window.insetsController?.setSystemBarsAppearance(if (night) 0 else bars, bars)
         onBackPressedDispatcher.addCallback(this, back)
         if (Build.VERSION.SDK_INT >= 37) requestPermissions(arrayOf(Manifest.permission.ACCESS_LOCAL_NETWORK), LOCAL)
-        else if (link.key() != null && link.background) allowNotices()
+        else if (link.paired && link.background) allowNotices()
         if (state == null) wished(intent)
     }
 
     override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); wished(intent) }
 
     /** From the notification straight to the camera. */
-    private fun wished(i: Intent) { if (i.action == SCAN && link.key() != null) scan(true) }
+    private fun wished(i: Intent) { if (i.action == SCAN && link.paired) scan(true) }
 
     private fun allowNotices() {
         if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), NOTICES)
@@ -139,7 +149,7 @@ class MainActivity : ComponentActivity() {
     override fun onDestroy() { reading.shutdown(); super.onDestroy() }
 
     private fun show() {
-        val paired = link.key() != null
+        val paired = link.paired
         big.text = when {
             !paired -> "Batteries"
             link.problem != null -> "Not reachable"
@@ -152,16 +162,38 @@ class MainActivity : ComponentActivity() {
             link.problem != null -> link.problem
             !paired -> "Pair the phone with the battery manager on your computer. Its window shows a code for this."
             link.computer != null -> link.computer
-            link.stranger -> "Another computer, or an old pairing, tried to connect. Pair again if it was yours."
+            link.stranger -> "A computer that isn't paired tried to connect. Pair with it if it is yours."
             link.vpn -> "A VPN is on. If the computer doesn't find the phone, switch it off for a moment."
-            else -> "It comes by itself when it is on and in the same network."
+            else -> "It connects by itself when it is on and in the same network."
         }
         charger.visibility = if (paired) View.VISIBLE else View.GONE
         background.visibility = charger.visibility
         background.isChecked = link.background
+        each.visibility = if (paired && link.background) View.VISIBLE else View.GONE
+        each.isChecked = link.each
+        sound.visibility = each.visibility
+        sound.isChecked = link.sound
         val n = link.notes.waiting()
         if (paired && n > 0) detail.append("\n\n${if (n == 1) "1 scan waits" else "$n scans wait"} for the computer")
-        pair.text = if (paired) "Pair with another computer" else "Pair with a computer"
+        pair.text = if (paired) "Computers" else "Pair with a computer"
+    }
+
+    /** The paired ones: a tap on one removes it. */
+    private fun computers() {
+        val all = link.computers.all()
+        val names = all.map {
+            val name = it.name.ifEmpty { "New computer" }
+            if (it.seen == 0L) "$name\nnot connected yet"
+            else "$name\nlast connected ${DateUtils.getRelativeTimeSpanString(it.seen * 1000, System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS)}"
+        }
+        AlertDialog.Builder(this).setTitle("Paired computers. Tap one to remove it")
+            .setItems(names.toTypedArray()) { _, i ->
+                AlertDialog.Builder(this).setTitle("Remove this computer?").setMessage("${names[i]}\n\nTo use it again, pair with it again.")
+                    .setPositiveButton("Remove") { _, _ -> link.remove(all[i].id); Listener.follow(this); show() }
+                    .setNegativeButton("Cancel", null).show()
+            }
+            .setPositiveButton("Pair with another") { _, _ -> scan(false) }
+            .setNegativeButton("Close", null).show()
     }
 
     // ---- the camera: the computer's QR code, or the stickers ----
@@ -174,6 +206,7 @@ class MainActivity : ComponentActivity() {
         reader.options = BarcodeReader.Options(formats = setOf(if (stickerScan) BarcodeReader.Format.DATA_MATRIX else BarcodeReader.Format.QR_CODE), tryHarder = true, tryRotate = true)
         scanner.visibility = View.VISIBLE
         back.isEnabled = true
+        shine(false)
         camera = LifecycleCameraController(this).apply {
             cameraSelector = CameraSelector.DEFAULT_BACK_CAMERA
             setEnabledUseCases(CameraController.IMAGE_ANALYSIS)
@@ -200,6 +233,12 @@ class MainActivity : ComponentActivity() {
             bindToLifecycle(this@MainActivity)
         }
         preview.controller = camera
+    }
+
+    private fun shine(on: Boolean) {
+        lit = on
+        camera?.enableTorch(on)
+        light.text = if (on) "Light off" else "Light on"
     }
 
     private fun paired(key: ByteArray) {
@@ -235,6 +274,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun scanned() {
+        shine(false)
         camera?.run { clearImageAnalysisAnalyzer(); unbind() }
         camera = null
         preview.controller = null
@@ -247,7 +287,7 @@ class MainActivity : ComponentActivity() {
         val yes = results.firstOrNull() == PackageManager.PERMISSION_GRANTED
         when (code) {
             CAMERA -> { refused = !yes; if (yes) scan(forCharger) else show() }
-            LOCAL -> { link.restart(); if (link.key() != null && link.background) allowNotices() }
+            LOCAL -> { link.restart(); if (link.paired && link.background) allowNotices() }
         }
     }
 

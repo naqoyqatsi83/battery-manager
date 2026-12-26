@@ -24,7 +24,7 @@ pub fn fill(s: &Shared) -> Result<()> {
     let small = st.save_model(&model("Acme", "Ready", "AAA", "NiMH LSD", 800))?;
     let block = st.save_model(&model("Voltina", "Block", "9V", "NiMH", 200))?;
     st.add(&acme, 4, 1, true, "2025-03", "", "")?;
-    st.add(&volt, 3, 5, false, "", "torch", "bought second-hand")?;
+    st.add(&volt, 3, 5, false, "", "torch", "bought second-hand, one of them was once left in a wet torch over the winter")?;
     st.add(&small, 4, 8, false, "", "remote control", "")?;
     st.add(&block, 1, 12, false, "", "smoke detector", "")?;
     // some cycles in the past year, each a bit weaker

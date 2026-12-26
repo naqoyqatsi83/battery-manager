@@ -20,11 +20,13 @@ good.
 ![The charger, with made-up batteries](docs/charger.png)
 
 - **The charger at a glance:** what is in which slot, how far it is, and when it is ready
+- **Compare batteries:** Ctrl + click on several slots shows their curves one below the other
 - **Every battery has a life:** its measured capacity in percent, how it ages, and all its charges with their curves
 - **No typing:** small stickers on the batteries, one look with the phone's camera, and it knows which one is in which slot.
-  The phone asks by itself when something new is in the charger
+  The phone asks by itself when something new is in the charger, and tells when the batteries are finished
 - **Warnings** for Li-ion batteries in the charger, a wrong NiZn setting, and charging that is too fast for the battery
 - **Made for testing, too:** a charge that was only a try can be removed from the history, and put back
+- **Lists your way:** sorted by any column, with dates in the format you like, and back and forward with the mouse
 - **Several computers, one history**, through any common folder: a NAS, Nextcloud, Syncthing, Dropbox, OneDrive
 - **Two systems on one computer:** with a common folder, a charge goes on as one when the computer is started with the other
   system in the middle of it
@@ -53,7 +55,8 @@ later, the window offers the same. Should Windows Update not have it: the "CP210
 A small recorder runs in the background from then on, also while the window is closed. *Settings > Recording* shows it.
 
 **Phone:** install the app, then *Settings > Pair a phone* and scan the code. The computer connects to the phone and never the
-other way round, so no firewall needs an exception. Both must be in the same network.
+other way round, so no firewall needs an exception. Both must be in the same network. A phone can be paired with several
+computers, or with both systems of one: *Computers* in the app shows them.
 
 ## Good to know
 
