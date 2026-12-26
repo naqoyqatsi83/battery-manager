@@ -162,10 +162,14 @@ fn says_when_all_is_ready() {
     c.s.scan(11, c.t, &[1, 2]).unwrap();
     c.say(3, &[ready, ("2", true, "Cycle", "Charging", 90, 1.4, 1.0, 100.0, 1900.0)]);
     assert_eq!(c.s.all_ready().unwrap(), None);
+    let finished = |c: &Charger| c.s.finished().unwrap().into_iter().map(|x| x.1).collect::<Vec<_>>();
+    assert_eq!(finished(&c), ["Battery 1 in slot 1 is ready"]);
     c.say(3, &[ready, ("2", false, "Cycle", "Ready", 200, 1.4, 0.0, 2100.0, 1900.0)]);
     assert_eq!(c.s.all_ready().unwrap().unwrap().1, "1, 2 holds 1900 mAh");
+    assert_eq!(finished(&c), ["Battery 1 in slot 1 is ready", "Battery 2 in slot 2 holds 1900 mAh"]);
     c.say(3, &[]);
     assert_eq!(c.s.all_ready().unwrap(), None);
+    assert!(finished(&c).is_empty());
 }
 
 #[test]

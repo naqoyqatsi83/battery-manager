@@ -9,44 +9,71 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
-import android.util.Base64
 import android.util.Log
 import java.io.IOException
 import java.net.DatagramSocket
+import java.util.Collections
 import kotlin.concurrent.thread
 
 /**
- * The connection to the computer, one for the whole app: it is there while the app is open or its service runs. Everything
- * here happens in the main thread, except the events of Waiting.
+ * The connections to the computers, one Link for the whole app: it is there while the app is open or its service
+ * runs. Everything here happens in the main thread, except the events of Waiting.
  */
 class Link private constructor(private val app: Context) : Waiting.Events {
     private val main = Handler(Looper.getMainLooper())
     private val prefs = app.getSharedPreferences("computer", Context.MODE_PRIVATE)
     private val network = app.getSystemService(ConnectivityManager::class.java)
     private val lock = app.getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "batteries:message").apply { setReferenceCounted(false) }
-    private val waiting = Waiting(Build.MODEL, ::key, this)
+    val computers = Computers({ prefs.getString("computers", null) ?: before() }, { prefs.edit().putString("computers", it).remove("key").commit() })
+    private val waiting = Waiting(Build.MODEL, { computers.all() }, this)
     private val users = HashSet<Any>()
     val notes = Notes({ prefs.getString("notes", "")!! }, { prefs.edit().putString("notes", it).commit() })
+    private val told = Told({ prefs.getString("told", "")!! }, { prefs.edit().putString("told", it).commit() })
     val watchers = HashSet<() -> Unit>()
+    /** The ones that are connected, with their names. */
+    private val here = LinkedHashMap<String, String>()
+    /** The ones that don't know what is in their charger. */
+    private val asking = Collections.synchronizedSet(HashSet<String>())
+    /** The ones that tell about every battery. Versions up to 0.6 only say when all are finished. */
+    private val telling = Collections.synchronizedSet(HashSet<String>())
 
     @Volatile private var wifi: Network? = null
-    var computer: String? = null; private set
+    val computer get() = here.values.distinct().joinToString("\n").ifEmpty { null }
     var stranger = false; private set
     var vpn = false; private set
     var problem: String? = null; private set
 
-    fun key(): ByteArray? = prefs.getString("key", null)?.let { Base64.decode(it, Base64.NO_WRAP) }
+    /** The only pairing of the versions up to 0.6. */
+    private fun before() = prefs.getString("key", null) ?: ""
+
+    val paired get() = computers.all().isNotEmpty()
 
     fun pair(key: ByteArray) {
-        prefs.edit().putString("key", Base64.encodeToString(key, Base64.NO_WRAP)).commit()
-        computer = null; stranger = false
+        computers.add(key)
+        stranger = false
+        // all of them come back at once. A computer that is paired again tries its new key only while it isn't connected
         restart()
+    }
+
+    fun remove(id: String) {
+        computers.remove(id)
+        thread { waiting.hangUp(id) }
+        changed()
     }
 
     /** Should the app listen while it is closed? */
     var background: Boolean
         get() = prefs.getBoolean("background", true)
         set(on) = prefs.edit().putBoolean("background", on).apply()
+
+    /** Tell about every finished battery, not only when all are finished? */
+    var each: Boolean
+        get() = prefs.getBoolean("each", false)
+        set(on) = prefs.edit().putBoolean("each", on).apply()
+
+    var sound: Boolean
+        get() = prefs.getBoolean("sound", false)
+        set(on) = prefs.edit().putBoolean("sound", on).apply()
 
     fun use(who: Any) {
         if (users.isEmpty()) network.registerNetworkCallback(NetworkRequest.Builder().addTransportType(NetworkCapabilities.TRANSPORT_WIFI).build(), changes)
@@ -76,7 +103,7 @@ class Link private constructor(private val app: Context) : Waiting.Events {
 
     fun changed() { main.post { watchers.toList().forEach { it() } } }
 
-    /** A new scan: the computer comes and gets it. */
+    /** A new scan: a computer comes and gets it. */
     fun scanned(numbers: List<Int>) {
         notes.add(System.currentTimeMillis() / 1000, numbers)
         changed()
@@ -89,16 +116,27 @@ class Link private constructor(private val app: Context) : Waiting.Events {
         vpn = try { wifi?.bindSocket(socket); false } catch (e: IOException) { Log.i("Batteries", "not tied to the Wi-Fi: $e"); true }
     }
     override fun awake() = lock.acquire(5000)
-    override fun met(computer: String) { main.post { this.computer = computer; stranger = false; changed() } }
-    override fun left() { main.post { if (!waiting.connected) { computer = null; changed() } } }
+    override fun met(id: String, name: String) {
+        computers.met(id, name, System.currentTimeMillis() / 1000)
+        main.post { if (waiting.connected(id)) { here[id] = name; stranger = false; changed() } }
+    }
+    override fun left(id: String) {
+        // the question of a computer that is gone still counts, but it doesn't keep the scans from the others
+        asking.remove(id)
+        main.post { if (!waiting.connected(id)) { here.remove(id); changed() } }
+    }
     override fun stranger() { main.post { stranger = true; changed() } }
-    override fun message(text: String): String? {
+    override fun message(id: String, text: String): String? {
         val (word, rest) = text.substringBefore(' ') to text.substringAfter(' ', "")
         when (word) {
             "ping" -> return "pong"
-            "ask" -> Notices.ask(app, rest.substringBefore(' '), rest.substringAfter(' ', "").split(' ').filter { it.isNotEmpty() })
-            "clear" -> Notices.clear(app)
-            "ready" -> Notices.ready(app, rest.substringBefore(' '), rest.substringAfter(' ', ""))
+            "ask" -> { asking.add(id); Notices.ask(app, id, rest.substringBefore(' '), rest.substringAfter(' ', "").split(' ').filter { it.isNotEmpty() }) }
+            "clear" -> { asking.remove(id); if (asking.isEmpty()) Notices.clear(app) }
+            "ready" -> Notices.ready(app, id, rest.substringBefore(' '), rest.substringAfter(' ', ""), show = !each || id !in telling, sound)
+            // remembered in any case: what is old when this is switched on is no news
+            "done" -> { telling.add(id); told.news(rest.lines()).let { if (each && it.isNotEmpty()) Notices.done(app, it, sound) } }
+            // with several computers a scan is for the one that asks
+            "notes" -> return if (id !in asking && asking.isNotEmpty()) "notes" else notes.command(text)
             else -> return notes.command(text).also { if (word == "got") changed() }
         }
         return null
