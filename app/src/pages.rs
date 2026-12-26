@@ -271,18 +271,19 @@ impl App {
             self.slot(ui, "B", unit, live(5), open.get("B"), chemistry);
         });
         ui.add_space(6.0);
-        let shown = self.session.clone().and_then(|id| self.data.sessions.iter().find(|s| s.id == id).cloned());
-        match shown {
-            Some(s) => self.curves(ui, &s),
-            None if open.is_empty() => {
-                ui.label(
-                    RichText::new("Put batteries into the charger and start a program there. They show up here by themselves.")
-                        .color(dim(ui)),
-                );
-            }
-            None => {
-                ui.label(RichText::new("Click a battery to see its curves.").color(dim(ui)));
-            }
+        // in the order of the slots, not of the clicks
+        let mut shown: Vec<Session> = self.data.sessions.iter().filter(|s| self.chosen.contains(&s.id)).cloned().collect();
+        shown.sort_by_key(|s| SLOTS.iter().position(|n| *n == s.slot));
+        for s in &shown {
+            self.curves(ui, s);
+        }
+        if shown.is_empty() {
+            let text = if open.is_empty() {
+                "Put batteries into the charger and start a program there. They show up here by themselves."
+            } else {
+                "Click a battery to see its curves, Ctrl + click more of them to compare."
+            };
+            ui.label(RichText::new(text).color(dim(ui)));
         }
     }
 
@@ -290,7 +291,7 @@ impl App {
         let b = cur.and_then(|c| self.data.battery(c.battery.as_deref())).cloned();
         let warn = b.as_ref().and_then(|b| warning(name, b, chemistry));
         let danger = warn.as_ref().is_some_and(|w| w.dangerous) || cur.is_some_and(|c| c.mode == "Error");
-        let chosen = cur.is_some_and(|c| self.session.as_ref() == Some(&c.id));
+        let chosen = cur.is_some_and(|c| self.chosen.contains(&c.id));
         let frame = card(ui).inner_margin(10);
         let mut pick = false;
         // the card takes its clicks before its buttons are made, so that they lie on top
@@ -402,10 +403,23 @@ impl App {
         if let Some(c) = cur {
             let hit = r.response;
             if hit.clicked() {
-                self.session = if chosen { None } else { Some(c.id.clone()) };
+                if ui.input(|i| i.modifiers.command) {
+                    if chosen {
+                        self.chosen.retain(|id| *id != c.id);
+                    } else {
+                        self.chosen.push(c.id.clone());
+                    }
+                } else {
+                    self.choose(&c.id);
+                }
             }
             hit.on_hover_cursor(egui::CursorIcon::PointingHand);
         }
+    }
+
+    /// Only this charge; none if it was the only one already.
+    fn choose(&mut self, id: &str) {
+        self.chosen = if self.chosen == [id] { Vec::new() } else { vec![id.into()] };
     }
 
     /// Between A and B, where the charger has its display: when what is ready.
@@ -531,9 +545,11 @@ impl App {
     fn curves(&mut self, ui: &mut Ui, s: &Session) {
         // while it is running, fresh every ten seconds
         let seen = self.shared.store().open_sessions().get(&s.slot).filter(|o| o.id == s.id).map_or(s.seen, |o| o.seen);
-        if self.curves.as_ref().is_none_or(|c| c.session != s.id || seen - c.seen > 10.0) {
+        self.curves.retain(|c| self.chosen.contains(&c.session));
+        if !self.curves.iter().any(|c| c.session == s.id && seen - c.seen <= 10.0) {
             let samples = self.shared.store().samples(&s.id).unwrap_or_default();
-            self.curves = Some(draw::Curves::new(&Session { seen, ..s.clone() }, &samples));
+            self.curves.retain(|c| c.session != s.id);
+            self.curves.push(draw::Curves::new(&Session { seen, ..s.clone() }, &samples));
         }
         card(ui).show(ui, |ui| {
             ui.set_width(ui.available_width());
@@ -544,26 +560,32 @@ impl App {
                         ui.label(RichText::new(format!("Battery {}", b.no)).size(18.0).strong());
                     }
                     None => {
-                        ui.label(RichText::new(format!("Unknown battery, slot {}", s.slot)).size(18.0).strong());
+                        ui.label(RichText::new("Unknown battery").size(18.0).strong());
                     }
                 }
                 ui.label(
-                    RichText::new(format!("{} since {}", s.program.as_deref().unwrap_or("In"), self.data.dates.when(s.started)))
-                        .color(dim(ui)),
+                    RichText::new(format!(
+                        "Slot {}, {} since {}",
+                        s.slot,
+                        s.program.as_deref().unwrap_or("in"),
+                        self.data.dates.when(s.started)
+                    ))
+                    .color(dim(ui)),
                 );
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     if ui.button("Close").clicked() {
-                        self.session = None;
+                        self.chosen.retain(|id| *id != s.id);
                     }
                     if let (Some(b), None) = (&who, &self.battery)
                         && ui.button("All about it").clicked()
                     {
-                        (self.battery, self.session) = (Some(b.id.clone()), None);
+                        self.battery = Some(b.id.clone());
+                        self.chosen.clear();
                     }
                     // what still runs is no entry of the history yet
                     let removed = self.data.removed.iter().any(|x| x.id == s.id);
                     if removed && ui.button("Put back").clicked() && self.act(|x| x.remove_session(&s.id, false)).is_some() {
-                        self.session = None;
+                        self.chosen.retain(|id| *id != s.id);
                     }
                     let in_charger = self.shared.store().open_sessions().values().any(|x| x.id == s.id);
                     if !removed
@@ -577,7 +599,7 @@ impl App {
                     }
                 });
             });
-            if let Some(c) = &self.curves {
+            if let Some(c) = self.curves.iter().find(|c| c.session == s.id) {
                 c.show(ui, self.data.dates);
             }
         });
@@ -671,7 +693,8 @@ impl App {
         });
         self.sort_by("batteries", order, title);
         if go.is_some() {
-            (self.battery, self.session) = (go, None);
+            self.battery = go;
+            self.chosen.clear();
         }
         ui.label(RichText::new("Health is measured by the charger's programs CYCLE and ALIVE. A + means: used before it was added, so there were more charges. Only those with at least a tenth of the capacity count.").small().color(dim(ui)));
     }
@@ -698,7 +721,8 @@ impl App {
         let sessions: Vec<Session> = self.data.sessions.iter().filter(|s| s.battery.as_deref() == Some(id)).cloned().collect();
         ui.horizontal(|ui| {
             if ui.button("< Back").clicked() {
-                (self.battery, self.session) = (None, None);
+                self.battery = None;
+                self.chosen.clear();
             }
             ui.label(RichText::new(format!("Battery {}", b.no)).heading().strong());
             ui.label(
@@ -794,7 +818,8 @@ impl App {
             if n == 0 {
                 self.show_removed = false;
             } else if ui.selectable_label(self.show_removed, format!("Removed ({n})")).clicked() {
-                (self.show_removed, self.session) = (!self.show_removed, None);
+                self.show_removed = !self.show_removed;
+                self.chosen.clear();
             }
         });
         let find = self.find.trim();
@@ -808,7 +833,7 @@ impl App {
     }
 
     fn charges(&mut self, ui: &mut Ui, all: &[Session], who: bool) {
-        if let Some(s) = self.session.as_ref().and_then(|id| all.iter().find(|s| &s.id == id)).cloned() {
+        if let Some(s) = all.iter().find(|s| self.chosen.contains(&s.id)).cloned() {
             self.curves(ui, &s);
         }
         if all.is_empty() {
@@ -843,7 +868,7 @@ impl App {
                 all.len(),
                 |row, i| {
                     let s = all[i];
-                    row.set_selected(self.session.as_ref() == Some(&s.id));
+                    row.set_selected(self.chosen.contains(&s.id));
                     row.col(|ui| drop(ui.label(self.data.dates.when(s.started))));
                     row.col(|ui| {
                         let b = self.data.battery(s.battery.as_deref());
@@ -871,8 +896,8 @@ impl App {
             );
         });
         self.sort_by(id, order, title);
-        if go.is_some() {
-            self.session = if self.session == go { None } else { go };
+        if let Some(go) = go {
+            self.choose(&go);
         }
     }
 

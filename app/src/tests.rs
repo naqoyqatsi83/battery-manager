@@ -119,7 +119,7 @@ fn walk(name: &'static str, size: [f32; 2], theme: egui::Theme) {
     // the newest of the finished ones: removed, undone, removed, found again
     let n = w.app().data.sessions.len();
     let old = w.app().data.sessions.iter().find(|s| s.ended.is_some()).expect("in the demo").id.clone();
-    w.app().session = Some(old.clone());
+    w.app().chosen = vec![old.clone()];
     w.steps();
     w.click("Remove");
     // it asks first, and says what would be lost
@@ -133,12 +133,12 @@ fn walk(name: &'static str, size: [f32; 2], theme: egui::Theme) {
     w.shot("removed");
     w.click("Undo");
     assert!(w.app().data.sessions.len() == n && !w.sees("was removed"));
-    w.app().session = Some(old.clone());
+    w.app().chosen = vec![old.clone()];
     w.steps();
     w.click("Remove");
     w.confirm();
     w.click("Removed (1)");
-    w.app().session = Some(old);
+    w.app().chosen = vec![old];
     w.steps();
     w.click("Put back");
     assert!(w.app().data.sessions.len() == n && !w.sees("Removed ("));
@@ -230,9 +230,9 @@ fn choosing_adding_and_mistakes() {
 fn back_and_forward() {
     use egui::PointerButton::{Extra1, Extra2};
     let mut w = Window::demo("steps", [1100.0, 780.0], egui::Theme::Dark);
-    let now = |w: &mut Window| (w.app().page as u8, w.app().battery.clone(), w.app().session.clone());
+    let now = |w: &mut Window| (w.app().page as u8, w.app().battery.clone(), w.app().chosen.clone());
     w.press(Extra1);
-    assert_eq!(now(&mut w), (Page::Charger as u8, None, None));
+    assert_eq!(now(&mut w), (Page::Charger as u8, None, vec![]));
     w.click("Batteries");
     // never used, so that it can be deleted
     let id = w.app().data.batteries.iter().find(|b| b.no == 4).expect("in the demo").id.clone();
@@ -240,14 +240,14 @@ fn back_and_forward() {
     w.steps();
     w.click("History");
     let charge = w.app().data.sessions.iter().find(|s| s.ended.is_some()).expect("in the demo").id.clone();
-    w.app().session = Some(charge.clone());
+    w.app().chosen = vec![charge.clone()];
     w.steps();
     let all = [
-        (Page::Charger as u8, None, None),
-        (Page::Batteries as u8, None, None),
-        (Page::Batteries as u8, Some(id.clone()), None),
-        (Page::History as u8, None, None),
-        (Page::History as u8, None, Some(charge)),
+        (Page::Charger as u8, None, vec![]),
+        (Page::Batteries as u8, None, vec![]),
+        (Page::Batteries as u8, Some(id.clone()), vec![]),
+        (Page::History as u8, None, vec![]),
+        (Page::History as u8, None, vec![charge]),
     ];
     for place in all.iter().rev().skip(1) {
         w.press(Extra1);
@@ -339,4 +339,58 @@ fn a_cable_without_driver() {
     w.app().shared.live().cable = Some(battery_core::port::Cable::Connected);
     w.steps();
     assert!(!w.sees("Install the driver"));
+}
+
+#[test]
+fn several_slots() {
+    let mut w = Window::demo("several", [1100.0, 780.0], egui::Theme::Dark);
+    let click = |w: &mut Window, slot: &str, modifiers: egui::Modifiers| {
+        let pos = w.h.get_by_label(&format!("Slot {slot}")).rect().left_center() - egui::vec2(30.0, -60.0);
+        w.h.event_modifiers(egui::Event::PointerMoved(pos), modifiers);
+        for pressed in [true, false] {
+            w.h.event_modifiers(egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers }, modifiers);
+        }
+        w.steps();
+    };
+    // from the top
+    let shown = |w: &Window| {
+        let mut all: Vec<(f32, &str)> = ["1", "2", "3", "A"]
+            .iter()
+            .filter_map(|s| Some((w.h.query_by_label_contains(&format!("Slot {s}, "))?.rect().top(), *s)))
+            .collect();
+        all.sort_by(|a, b| a.0.total_cmp(&b.0));
+        all.into_iter().map(|x| x.1).collect::<String>()
+    };
+    let (ctrl, none) = (egui::Modifiers::CTRL | egui::Modifiers::COMMAND, egui::Modifiers::NONE);
+    let before = w.places();
+    click(&mut w, "3", none);
+    assert_eq!(shown(&w), "3");
+    // the order is that of the slots
+    click(&mut w, "A", ctrl);
+    click(&mut w, "1", ctrl);
+    assert_eq!((shown(&w), w.app().curves.len()), ("13A".into(), 3));
+    assert_eq!(w.places(), before, "something moved when batteries were chosen");
+    w.shot("three");
+    // an empty slot changes nothing, a chosen one is taken out again
+    click(&mut w, "4", ctrl);
+    click(&mut w, "3", ctrl);
+    assert_eq!((shown(&w), w.app().curves.len()), ("1A".into(), 2));
+    // each group closes itself only
+    w.h.query_all_by_label("Close").next().expect("two of them").click();
+    w.steps();
+    assert_eq!(shown(&w), "A");
+    // without Ctrl: only this one, also when it was chosen with others; and once more closes it
+    click(&mut w, "2", ctrl);
+    assert_eq!(shown(&w), "2A");
+    click(&mut w, "2", none);
+    assert_eq!(shown(&w), "2");
+    click(&mut w, "2", none);
+    assert!(shown(&w).is_empty() && w.sees("Ctrl + click"));
+    // all of them are open again after coming back
+    click(&mut w, "1", none);
+    click(&mut w, "2", ctrl);
+    w.click("Batteries");
+    assert!(w.app().chosen.is_empty());
+    w.press(egui::PointerButton::Extra1);
+    assert_eq!(shown(&w), "12");
 }

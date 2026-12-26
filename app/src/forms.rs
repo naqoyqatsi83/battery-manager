@@ -465,7 +465,8 @@ impl App {
                 if self.act(|x| x.remove_session(&s.id, true)).is_none() {
                     return Form::Remove(s);
                 }
-                (self.undo, self.session) = (Some(*s), None);
+                self.chosen.retain(|id| *id != s.id);
+                self.undo = Some(*s);
                 Form::None
             }
             Form::Add(a) => {
