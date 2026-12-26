@@ -24,6 +24,7 @@ good.
 - **Every battery has a life:** its measured capacity in percent, how it ages, and all its charges with their curves
 - **No typing:** small stickers on the batteries, one look with the phone's camera, and it knows which one is in which slot.
   The phone asks by itself when something new is in the charger, and tells when the batteries are finished
+- **The charger on the phone:** the app shows live what is in the charger, how far it is, and when it is ready
 - **Warnings** for Li-ion batteries in the charger, a wrong NiZn setting, and charging that is too fast for the battery
 - **Made for testing, too:** a charge that was only a try can be removed from the history, and put back
 - **Lists your way:** sorted by any column, with dates in the format you like, and back and forward with the mouse

@@ -1,8 +1,9 @@
 //! What is on the pages.
 use crate::draw::{self, BLUE, GREEN, ORANGE, RED, bar, card, dim, duration, health, strong_button};
 use crate::forms::Form;
+use crate::outlook::{hurried, look, outlook};
 use crate::{App, Page};
-use battery_core::charger::{SLOTS, Slot, State, settings, too_fast};
+use battery_core::charger::{SLOTS, Slot, State, settings};
 use battery_core::port::Cable;
 use battery_core::store::{Battery, SIZES, Session, warning};
 use eframe::egui::{self, Align, Color32, Layout, RichText, Sense, Ui, pos2, vec2};
@@ -14,10 +15,6 @@ use std::sync::mpsc::TryRecvError;
 /// Height of a slot's card, inside.
 const CARD: f32 = 158.0;
 const DRIVER_PAGE: &str = "https://www.silabs.com/software-and-tools/usb-to-uart-bridge-vcp-drivers";
-
-fn dim_color() -> Color32 {
-    Color32::GRAY
-}
 
 pub fn label(b: &Battery) -> String {
     format!("{} {}", b.model.vendor, b.model.name).trim().to_string()
@@ -313,7 +310,7 @@ impl App {
                     };
                     let (area, _) = ui.allocate_exact_size(vec2(size.x.max(52.0), CARD), Sense::hover());
                     let area = egui::Rect::from_center_size(area.center(), size);
-                    let look = cur.map(|c| self.look(c, b.as_ref(), live.and_then(|l| l.symbol)));
+                    let look = cur.map(|c| look(c, b.as_ref(), self.known(b.as_ref()), live.and_then(|l| l.symbol)));
                     match &look {
                         Some((level, color, moving, _)) => {
                             draw::battery(ui, area, *level, *color, block, if live.is_some() { *moving } else { 0.0 })
@@ -436,7 +433,8 @@ impl App {
                     .filter_map(|&n| {
                         let s = open.get(n)?;
                         let slot = live.and_then(|l| l.slots.iter().find(|x| x.name == n));
-                        let (text, color) = self.outlook(s, slot.map_or(0.0, |x| x.amps), slot.and_then(|x| x.symbol));
+                        let b = self.data.battery(s.battery.as_deref());
+                        let (text, color) = outlook(s, b, self.known(b), slot.map_or(0.0, |x| x.amps), slot.and_then(|x| x.symbol));
                         Some((n, s, text, color))
                     })
                     .collect();
@@ -479,67 +477,9 @@ impl App {
         });
     }
 
-    /// What comes next for this battery, and about when. Its capacity is known at best from the last measurement, and how
-    /// much was left in it is not known at all: a battery that was not empty is ready earlier.
-    fn outlook(&self, s: &Session, amps: f64, symbol: Option<f64>) -> (String, Color32) {
-        let b = self.data.battery(s.battery.as_deref());
-        let known = s.capacity.or_else(|| b.and_then(|b| self.data.capacities.get(&b.id).copied()));
-        let capacity = known.or(b.map(|b| b.model.rated as f64));
-        let measuring = matches!(s.program.as_deref(), Some("Cycle" | "Alive"));
-        let at = |mah: f64| (amps > 0.01).then(|| draw::clock(crate::work::now() + (mah / 1000.0 / amps).max(0.0) * 3600.0));
-        match &*s.mode {
-            "Ready" => match s.capacity {
-                Some(c) => (format!("ready, holds {c:.0} mAh"), GREEN),
-                None if s.program.as_deref() == Some("Discharge") => {
-                    (format!("discharged, {:.0} mAh were left in it", s.discharged), ORANGE)
-                }
-                None => ("ready".into(), GREEN),
-            },
-            "Error" => ("refused, take it out!".into(), RED),
-            "Charging" if s.program.as_deref() == Some("Alive") && s.capacity.is_some() => {
-                (format!("measured {:.0} mAh, charging", s.capacity.unwrap_or_default()), BLUE)
-            }
-            "Charging" if measuring && s.capacity.is_none() => ("charging, then it is measured".into(), BLUE),
-            "Charging" => {
-                // not more than what is missing by the charger's estimate
-                let missing = 1.0 - symbol.map_or(0.0, |x| (x - STEP / 2.0).max(0.0));
-                let left = capacity.map(|c| (c * LOSS - s.charged).min(c * LOSS * missing));
-                match left.filter(|l| *l > 0.0).and_then(&at) {
-                    // after a full discharge the start is known
-                    Some(t) if s.capacity.is_some() => {
-                        (format!("measured {:.0} mAh, full about {t}", s.capacity.unwrap_or_default()), BLUE)
-                    }
-                    Some(t) => (format!("full about {t}, or earlier"), BLUE),
-                    None if left.is_some_and(|l| l <= 0.0) => ("almost full".into(), BLUE),
-                    None => ("charging".into(), BLUE),
-                }
-            }
-            "Discharging" => {
-                let then = if s.program.as_deref() == Some("Discharge") { "" } else { ", then it is charged" };
-                match capacity.map(|c| c - s.discharged).filter(|l| *l > 0.0).and_then(&at) {
-                    Some(t) => (format!("empty about {t}{then}"), ORANGE),
-                    None if capacity.is_none() => (format!("discharging{then}"), ORANGE),
-                    None => (format!("almost empty{then}"), ORANGE),
-                }
-            }
-            _ => ("waiting".into(), dim_color()),
-        }
-    }
-
-    /// How full to draw it, its color, which way it moves, and the word for it. The charger's own estimate counts, in its
-    /// coarse steps; what went in or out makes the steps between. Without it only that is known, and a battery that was half
-    /// full when it was put in looks too empty.
-    fn look(&self, s: &Session, b: Option<&Battery>, symbol: Option<f64>) -> (f32, Color32, f32, String) {
-        let capacity = b.map_or(2000.0, |b| self.data.capacities.get(&b.id).copied().unwrap_or(b.model.rated as f64));
-        let level = |counted: f64| estimate(counted, symbol).clamp(0.05, 0.97) as f32;
-        match &*s.mode {
-            "Ready" if s.program.as_deref() == Some("Discharge") => (0.06, ORANGE, 0.0, "empty".into()),
-            "Ready" => (1.0, GREEN, 0.0, "full".into()),
-            "Discharging" => (level(1.0 - s.discharged / capacity), ORANGE, -1.0, "discharging".into()),
-            "Error" => (0.0, RED, 0.0, "refused".into()),
-            "Charging" => (level(s.charged / (capacity * LOSS)), BLUE, 1.0, "charging".into()),
-            _ => (0.05, BLUE, 0.0, "waiting".into()),
-        }
+    /// Measured before.
+    fn known(&self, b: Option<&Battery>) -> Option<f64> {
+        self.data.capacities.get(&b?.id).copied()
     }
 
     fn curves(&mut self, ui: &mut Ui, s: &Session) {
@@ -1200,24 +1140,9 @@ fn small_tag(ui: &mut Ui, text: &str) {
         });
 }
 
-/// A NiMH battery takes about an eighth more than it gives back.
-const LOSS: f64 = 1.12;
-/// From one battery symbol to the next.
-const STEP: f64 = 0.2;
-
-/// The counted level, kept within the step the charger shows.
-fn estimate(counted: f64, symbol: Option<f64>) -> f64 {
-    symbol.map_or(counted, |s| counted.clamp(s - STEP / 2.0, s + STEP / 2.0))
-}
-
-/// Charging with more than the battery should get.
-fn hurried(b: &Battery, live: &Slot) -> bool {
-    live.mode == "Charging" && too_fast(&b.model.size, &b.model.tech, b.model.rated, live.amps)
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{By, estimate, sort};
+    use super::{By, sort};
 
     #[test]
     fn sorting() {
@@ -1232,13 +1157,5 @@ mod tests {
         // no value: at the end both times; equal ones: as before both times
         assert_eq!((sorted(Some((1, false))), sorted(Some((1, true)))), (vec![10, 30, 2, 9], vec![2, 10, 30, 9]));
         assert!(By::text("alpha") < By::text("Beta") && By::text(" ").is_none());
-    }
-
-    #[test]
-    fn charger_knows_better() {
-        // 4604 on 2026-12-25: almost full when it was put in, 137 of 2900 mAh later
-        assert!((estimate(0.05, Some(0.8)) - 0.7).abs() < 1e-9);
-        assert!((estimate(0.99, Some(0.8)) - 0.9).abs() < 1e-9);
-        assert_eq!((estimate(0.83, Some(0.8)), estimate(0.3, None)), (0.83, 0.3));
     }
 }

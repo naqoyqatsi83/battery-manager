@@ -13,6 +13,7 @@ import android.util.Log
 import java.io.IOException
 import java.net.DatagramSocket
 import java.util.Collections
+import java.util.concurrent.Executors
 import kotlin.concurrent.thread
 
 /**
@@ -30,6 +31,12 @@ class Link private constructor(private val app: Context) : Waiting.Events {
     val notes = Notes({ prefs.getString("notes", "")!! }, { prefs.edit().putString("notes", it).commit() })
     private val told = Told({ prefs.getString("told", "")!! }, { prefs.edit().putString("told", it).commit() })
     val watchers = HashSet<() -> Unit>()
+    val chargers = Chargers({ prefs.getString("charger", "")!! }, { prefs.edit().putString("charger", it).apply() })
+    /** Told when there is news from the charger. Not `watchers`: that is every two seconds. */
+    var viewer: (() -> Unit)? = null
+    @Volatile private var looking = false
+    /** One after the other: "look" and "enough" must not overtake each other. */
+    private val say = Executors.newSingleThreadExecutor()
     /** The ones that are connected, with their names. */
     private val here = LinkedHashMap<String, String>()
     /** The ones that don't know what is in their charger. */
@@ -57,6 +64,7 @@ class Link private constructor(private val app: Context) : Waiting.Events {
 
     fun remove(id: String) {
         computers.remove(id)
+        chargers.remove(id)
         thread { waiting.hangUp(id) }
         changed()
     }
@@ -110,6 +118,16 @@ class Link private constructor(private val app: Context) : Waiting.Events {
         thread { waiting.tell("new") }
     }
 
+    /** Somebody looks at the app: only then the computers send what is in the charger. */
+    fun look(on: Boolean) {
+        looking = on
+        say.execute { waiting.tell(if (on) "look" else "enough") }
+        if (!on) chargers.keep()
+    }
+
+    /** Main thread only. */
+    fun charger() = chargers.best(here.keys, System.currentTimeMillis())
+
     // ---- from the threads of Waiting ----
     override fun tie(socket: DatagramSocket) {
         // a VPN may forbid this. Many leave the home network alone, so it is still worth waiting
@@ -118,6 +136,7 @@ class Link private constructor(private val app: Context) : Waiting.Events {
     override fun awake() = lock.acquire(5000)
     override fun met(id: String, name: String) {
         computers.met(id, name, System.currentTimeMillis() / 1000)
+        say.execute { if (looking) waiting.tell("look", id) }
         main.post { if (waiting.connected(id)) { here[id] = name; stranger = false; changed() } }
     }
     override fun left(id: String) {
@@ -130,6 +149,7 @@ class Link private constructor(private val app: Context) : Waiting.Events {
         val (word, rest) = text.substringBefore(' ') to text.substringAfter(' ', "")
         when (word) {
             "ping" -> return "pong"
+            "charger" -> { chargers.got(id, rest, System.currentTimeMillis()); main.post { viewer?.invoke() } }
             "ask" -> { asking.add(id); Notices.ask(app, id, rest.substringBefore(' '), rest.substringAfter(' ', "").split(' ').filter { it.isNotEmpty() }) }
             "clear" -> { asking.remove(id); if (asking.isEmpty()) Notices.clear(app) }
             "ready" -> Notices.ready(app, id, rest.substringBefore(' '), rest.substringAfter(' ', ""), show = !each || id !in telling, sound)
