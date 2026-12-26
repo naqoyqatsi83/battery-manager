@@ -14,4 +14,6 @@ for k in right second; do
   PHONE_KEY="$dir/$k" target/debug/examples/phone at 127.0.0.2 | tee "$dir/out"; grep -q "Pretend phone, paired and encrypted" "$dir/out" || ok=1
 done
 PHONE_KEY="$dir/wrong" target/debug/examples/phone at 127.0.0.2 | tee "$dir/out"; grep -q "not the paired phone" "$dir/out" || ok=1
+# refused: the pretend phone was gone already, and nothing was tested
+if grep -q "refused" "$dir/out"; then ok=1; fi
 wait; [ $ok = 0 ] && echo "both as they should be" || { echo FAILED; exit 1; }

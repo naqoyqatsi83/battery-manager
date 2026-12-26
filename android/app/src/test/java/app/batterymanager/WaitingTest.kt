@@ -56,6 +56,6 @@ class WaitingTest {
         val c = Computers({ store }, { store = it })
         System.getenv("PHONE_CODE").split(' ').forEach { c.add(Waiting.invitation(it)!!) }
         val w = Waiting("Pretend phone", { c.all() }, object : Waiting.Events {}, InetAddress.getByName(at))
-        w.start(); Thread.sleep(12_000); w.stop()
+        w.start(); Thread.sleep(25_000); w.stop()
     }
 }
