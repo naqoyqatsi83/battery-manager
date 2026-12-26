@@ -22,8 +22,10 @@ pub const TECHS: [&str; 5] = ["NiMH", "NiMH LSD", "NiCd", "NiZn", "Li-ion"];
 /// Seconds between samples at most, and at least one this often, also when nothing changes.
 const EVERY: f64 = 5.0;
 const AT_LEAST: f64 = 60.0;
-/// The program was off for less than this: probably the same battery.
-const RESUME: f64 = 600.0;
+/// Nothing heard for longer than this: somebody could have changed the battery.
+const PAUSE: f64 = 15.0;
+/// How often a running charge is written into the diary, for another system on the same computer that may have to go on.
+const TELL: f64 = 300.0;
 /// A finished battery that is put back within this time, to choose another program, has about the voltage it had before.
 const BACK: f64 = 60.0;
 const SIMILAR: f64 = 0.05;
@@ -127,6 +129,12 @@ pub struct Store {
     last: HashMap<String, Sample>,
     /// slot -> battery that is probably back. A question for the person, never an answer: two full batteries look the same.
     guess: HashMap<String, String>,
+    /// Which charger is connected: two of them can share one history.
+    charger: Option<String>,
+    /// slot -> when its running charge was last written into the diary.
+    told: HashMap<String, f64>,
+    /// slot -> when it was last compared with the charges of other computers.
+    compared: HashMap<String, f64>,
 }
 
 fn random_id() -> Result<String> {
@@ -167,9 +175,6 @@ fn session(r: &Row) -> rusqlite::Result<Session> {
 const SESSIONS: &str =
     "SELECT s.*, f.value battery FROM session s LEFT JOIN fact f ON f.kind='session' AND f.id=s.id AND f.field='battery'";
 
-/// Put aside by the person. The data stays, here and in the diaries, so that it can come back.
-const REMOVED: &str = "EXISTS (SELECT 1 FROM fact r WHERE r.kind='session' AND r.id=s.id AND r.field='removed' AND r.value='true')";
-
 fn sample(r: &Row) -> rusqlite::Result<Sample> {
     Ok(Sample {
         t: r.get("t")?,
@@ -207,7 +212,16 @@ impl Store {
                 d
             }
         };
-        let mut s = Store { db, device, open: BTreeMap::new(), last: HashMap::new(), guess: HashMap::new() };
+        let mut s = Store {
+            db,
+            device,
+            open: BTreeMap::new(),
+            last: HashMap::new(),
+            guess: HashMap::new(),
+            charger: None,
+            told: HashMap::new(),
+            compared: HashMap::new(),
+        };
         s.reload()?;
         Ok(s)
     }
@@ -338,6 +352,7 @@ impl Store {
             let b: Option<String> = self.db.query_row(sql, [&cur.id], |r| r.get(0)).optional()?;
             cur.battery = b.and_then(|b| serde_json::from_str(&b).ok());
         }
+        self.compared.clear();
         Ok(())
     }
 
@@ -606,13 +621,82 @@ impl Store {
 
     /// Newest first.
     pub fn sessions(&self, battery: Option<&str>) -> Result<Vec<Session>> {
-        let b = battery.map(|b| json!(b).to_string());
-        self.query(&format!("{SESSIONS} WHERE (?1 IS NULL OR f.value=?1) AND NOT {REMOVED} ORDER BY s.started DESC, s.slot"), [b], session)
+        let all = self.whole()?.into_iter().filter(|(s, removed)| !removed && (battery.is_none() || s.battery.as_deref() == battery));
+        Ok(all.map(|x| x.0).collect())
     }
 
     /// The ones that were put aside.
     pub fn removed(&self) -> Result<Vec<Session>> {
-        self.query(&format!("{SESSIONS} WHERE {REMOVED} ORDER BY s.started DESC, s.slot"), [], session)
+        Ok(self.whole()?.into_iter().filter(|x| x.1).map(|x| x.0).collect())
+    }
+
+    /// All charges, and whether they were put aside. One that was recorded by several computers in turn is one charge.
+    fn whole(&self) -> Result<Vec<(Session, bool)>> {
+        let facts = self.facts("session", None)?;
+        let text = |id: &str, field: &str| facts.get(id).and_then(|f| f.get(field)).and_then(Value::as_str);
+        let mut parts: BTreeMap<String, Vec<Session>> = BTreeMap::new();
+        for s in self.query(&format!("{SESSIONS} ORDER BY s.started, s.id"), [], session)? {
+            parts.entry(first(&s.id, |id| text(id, "after").map(String::from))).or_default().push(s);
+        }
+        let mut all = Vec::new();
+        for (root, parts) in parts {
+            // the one that knows most: what this computer records now, or else the last one that heard the charger
+            let mine = |s: &Session| {
+                self.open.get(&s.slot).is_some_and(|o| o.id == s.id) && !parts.iter().any(|x| text(&x.id, "after") == Some(&s.id))
+            };
+            let mut whole =
+                parts.iter().max_by(|a, b| (mine(a), a.seen).partial_cmp(&(mine(b), b.seen)).expect("times")).expect("one").clone();
+            for x in parts.iter().rev() {
+                if x.id == root {
+                    // not simply the earliest: the clock can be wrong after a start
+                    whole.started = x.started;
+                }
+                whole.error |= x.error;
+                whole.program = whole.program.or_else(|| x.program.clone());
+                whole.capacity = whole.capacity.or(x.capacity);
+                whole.battery = whole.battery.or_else(|| x.battery.clone());
+                if whole.charged == 0.0 {
+                    whole.charged = x.charged;
+                }
+                if whole.discharged == 0.0 {
+                    whole.discharged = x.discharged;
+                }
+            }
+            all.push(whole);
+        }
+        // a computer that is off doesn't notice that the battery was taken out, but the next one in the same slot tells
+        let mut newest: HashMap<(&str, String), f64> = HashMap::new();
+        for s in &all {
+            if let Some(c) = text(&s.id, "charger") {
+                let t = newest.entry((c, s.slot.clone())).or_insert(s.started);
+                *t = t.max(s.started);
+            }
+        }
+        for s in all.iter_mut().filter(|s| s.ended.is_none()) {
+            if text(&s.id, "charger").and_then(|c| newest.get(&(c, s.slot.clone()))).is_some_and(|t| *t > s.seen) {
+                s.ended = Some(s.seen);
+            }
+        }
+        all.sort_by(|a, b| b.started.total_cmp(&a.started).then_with(|| a.slot.cmp(&b.slot)));
+        let removed = |s: &Session| facts.get(&s.id).is_some_and(|f| f.get("removed") == Some(&Value::Bool(true)));
+        Ok(all.into_iter().map(|s| (removed(&s), s)).map(|(r, s)| (s, r)).collect())
+    }
+
+    /// The session itself, and the parts of the same charge that other computers have recorded, each with the one before it.
+    fn parts(&self, id: &str) -> Result<Vec<(String, Option<String>)>> {
+        let after: HashMap<String, String> = self
+            .query("SELECT id, value FROM fact WHERE kind='session' AND field='after'", [], |r| Ok((r.get(0)?, r.get::<_, String>(1)?)))?
+            .into_iter()
+            .filter_map(|(id, v)| Some((id, serde_json::from_str(&v).ok()?)))
+            .collect();
+        let one = first(id, |x| after.get(x).cloned());
+        let mut all: Vec<(String, Option<String>)> = after
+            .iter()
+            .filter(|(x, _)| **x != one && first(x, |x| after.get(x).cloned()) == one)
+            .map(|(x, before)| (x.clone(), Some(before.clone())))
+            .collect();
+        all.push((one, None));
+        Ok(all)
     }
 
     /// Takes a session out of the history, a test for example, or puts it back. Not while the battery is still in.
@@ -623,21 +707,35 @@ impl Store {
         self.together(|s| s.put("session", id, json!({"removed": removed})))
     }
 
+    /// The curve, from all parts of the charge.
     pub fn samples(&self, session: &str) -> Result<Vec<Sample>> {
-        self.query("SELECT * FROM sample WHERE session=? ORDER BY t", [session], sample)
+        let mut parts = Vec::new();
+        for (id, before) in self.parts(session)? {
+            parts.push((id.clone(), before, self.query("SELECT * FROM sample WHERE session=? ORDER BY t", [id], sample)?));
+        }
+        let last: HashMap<String, f64> = parts.iter().filter_map(|(id, _, x)| Some((id.clone(), x.last()?.t))).collect();
+        let mut all = Vec::new();
+        for (id, before, mut one) in parts {
+            // The clock can be behind for a moment after a start. What was heard then would be somewhere before the part that
+            // it follows. If all of it is, the other computer's clock was wrong, and leaving out everything helps nobody.
+            if let Some(end) = before.and_then(|b| last.get(&b))
+                && last.get(&id).is_some_and(|t| t >= end)
+            {
+                one.retain(|x| x.t >= *end);
+            }
+            all.extend(one);
+        }
+        all.sort_by(|a, b| a.t.total_cmp(&b.t));
+        Ok(all)
     }
 
     /// The average current, in A, a capacity was measured with. A higher one gets less out of the same battery, so only
     /// measurements with a similar current can be compared.
     pub fn measured_with(&self, session: &str) -> Result<Option<f64>> {
-        let sql = "SELECT min(t), max(t), max(discharged) FROM sample WHERE session=? AND mode='Discharging'";
-        let (from, to, out): (Option<f64>, Option<f64>, Option<f64>) =
-            self.db.query_row(sql, [session], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
-        Ok(from
-            .zip(to)
-            .zip(out)
-            .filter(|((from, to), out)| to - from > 600.0 && *out > 0.0)
-            .map(|((from, to), out)| out / 1000.0 / ((to - from) / 3600.0)))
+        let all: Vec<Sample> = self.samples(session)?.into_iter().filter(|x| x.mode == "Discharging").collect();
+        let (Some(from), Some(to)) = (all.first(), all.last()) else { return Ok(None) };
+        let out = all.iter().map(|x| x.discharged).fold(0.0, f64::max);
+        Ok((to.t - from.t > 600.0 && out > 0.0).then(|| out / 1000.0 / ((to.t - from.t) / 3600.0)))
     }
 
     /// The newest measured capacity of every battery.
@@ -662,6 +760,12 @@ impl Store {
         free.then_some(g)
     }
 
+    /// Which charger the next packets come from; its cable's serial number. Two chargers can share one history, and without
+    /// this nobody could tell their slots apart.
+    pub fn set_charger(&mut self, serial: Option<&str>) {
+        self.charger = serial.map(|s| id_of(&["charger", &s.trim().to_uppercase()]));
+    }
+
     pub fn packet(&mut self, t: f64, state: &State) -> Result<()> {
         self.together(|s| {
             let before: HashSet<String> = s.open.values().map(|x| x.id.clone()).collect();
@@ -680,10 +784,16 @@ impl Store {
     }
 
     fn slot(&mut self, t: f64, s: &Slot, chemistry: &str) -> Result<()> {
-        if self.open.get(s.name).is_some_and(|cur| !s.occupied || other(t, s, cur)) {
+        let gone = match self.open.get(s.name) {
+            Some(cur) => !s.occupied || other(t, s, cur) || (paused(t, cur) && !hardly_later(s, cur) && self.went_on(cur)?),
+            None => false,
+        };
+        if gone {
             let cur = self.open.remove(s.name).expect("just seen");
             self.last.remove(s.name);
             self.guess.remove(s.name);
+            self.told.remove(s.name);
+            self.compared.remove(s.name);
             self.db.execute("UPDATE session SET ended=seen WHERE id=?", [&cur.id])?;
             self.tell(&cur.id)?;
         }
@@ -713,8 +823,12 @@ impl Store {
                 "INSERT INTO session VALUES(?,?,?,?,?,NULL,?,NULL,?,?,0,0,NULL,0,NULL)",
                 params![new.id, new.device, new.slot, t, t, new.chemistry, new.mode, new.minutes],
             )?;
+            if let Some(c) = &self.charger {
+                self.put("session", &new.id, json!({"charger": c}))?;
+            }
             self.open.insert(s.name.into(), new);
         }
+        self.go_on(t, s)?;
         let cur = self.open.get_mut(s.name).expect("just made");
         let was_finished = matches!(&*cur.mode, "Ready" | "Error") && cur.seen > cur.started;
         if CHOSEN.contains(&s.program) {
@@ -722,11 +836,15 @@ impl Store {
         }
         // A discharge that ran to its end after a full charge measured the capacity: Cycle and Alive charge first.
         // Discharge and Check (discharge, then charge) only say what was left in the battery.
-        if cur.mode == "Discharging"
-            && !matches!(s.mode, "Discharging" | "Error")
-            && matches!(cur.program.as_deref(), Some("Cycle" | "Alive"))
-        {
-            cur.capacity = Some(cur.discharged.max(s.discharged));
+        // The charger still shows the number while it charges again, so it isn't lost when nobody was there at the end.
+        if matches!(s.mode, "Charging" | "Ready") && matches!(cur.program.as_deref(), Some("Cycle" | "Alive")) {
+            if cur.mode == "Discharging" {
+                // after a pause the own number is too old
+                let own = if paused(t, cur) { 0.0 } else { cur.discharged };
+                cur.capacity = Some(own.max(s.discharged)).filter(|c| *c > 0.0).or(cur.capacity);
+            } else if cur.capacity.is_none() && s.discharged > 0.0 {
+                cur.capacity = Some(s.discharged);
+            }
         }
         cur.error |= s.refused();
         // the charger clears both numbers when a new cycle starts; keep the last real ones
@@ -755,9 +873,65 @@ impl Store {
             )?;
             self.last.insert(s.name.into(), new);
         }
-        if s.finished() && !was_finished {
-            self.tell(&id)?;
+        if s.finished() {
+            if !was_finished {
+                self.tell(&id)?;
+            }
+        } else if (t - *self.told.entry(s.name.into()).or_insert(t - TELL + 30.0)).abs() >= TELL {
+            self.told.insert(s.name.into(), t);
+            if self.setting("folder")?.is_some_and(|f| !f.is_empty()) {
+                self.tell(&id)?;
+            }
         }
+        Ok(())
+    }
+
+    /// Has another computer heard the same charger since, with something in this slot? Then this session is over.
+    fn went_on(&self, cur: &Session) -> Result<bool> {
+        let sql = "SELECT EXISTS (SELECT 1 FROM fact WHERE kind='session' AND field='after' AND value=?1) OR EXISTS (
+             SELECT 1 FROM session s JOIN fact c ON c.kind='session' AND c.id=s.id AND c.field='charger'
+             WHERE s.device<>?2 AND s.slot=?3 AND s.started>?4 AND c.value=?5)";
+        let (id, charger) = (json!(cur.id).to_string(), self.charger.as_ref().map(|c| json!(c).to_string()));
+        Ok(self.db.query_row(sql, params![id, self.device, cur.slot, cur.seen, charger], |r| r.get(0))?)
+    }
+
+    /// A computer with two systems was started again with the other one: this charge may be the one that it has recorded so
+    /// far. Its diary, or the right time, can arrive a little later than the first packets.
+    fn go_on(&mut self, t: f64, s: &Slot) -> Result<()> {
+        let Some(charger) = self.charger.as_ref().map(|c| json!(c).to_string()) else { return Ok(()) };
+        let cur = self.open.get(s.name).expect("just made");
+        if self.compared.get(s.name).is_some_and(|c| (t - c).abs() < 30.0) {
+            return Ok(());
+        }
+        let (id, battery) = (cur.id.clone(), cur.battery.clone());
+        self.compared.insert(s.name.into(), t);
+        // only the newest one of this slot: whatever came before is over
+        let sql = format!(
+            "{SESSIONS} JOIN fact c ON c.kind='session' AND c.id=s.id AND c.field='charger' AND c.value=?1
+             WHERE s.slot=?2 AND s.id<>?3 ORDER BY s.seen DESC LIMIT 1"
+        );
+        let Some(old) = self.db.query_row(&sql, params![charger, s.name, id], session).optional()? else { return Ok(()) };
+        let linked = |id: &str| -> Result<bool> {
+            let sql = "SELECT EXISTS (SELECT 1 FROM fact WHERE kind='session' AND field='after' AND (id=?1 OR value=?2))";
+            Ok(self.db.query_row(sql, [id, &json!(id).to_string()], |r| r.get(0))?)
+        };
+        let taken = "SELECT EXISTS (SELECT 1 FROM fact WHERE kind='session' AND field='after' AND value=?)";
+        if old.device == self.device
+            || old.ended.is_some()
+            || linked(&id)?
+            || self.db.query_row(taken, [json!(old.id).to_string()], |r| r.get(0))?
+            || (battery.is_some() && old.battery.is_some() && battery != old.battery)
+            || !same(t, s, &old)
+        {
+            return Ok(());
+        }
+        self.put("session", &id, json!({"after": old.id}))?;
+        let free = self.open.values().all(|x| x.battery != old.battery);
+        if battery.is_none() && old.battery.is_some() && free {
+            self.belongs(&id, old.battery.as_deref())?;
+        }
+        let cur = self.open.get_mut(s.name).expect("just made");
+        cur.program = cur.program.take().or(old.program);
         Ok(())
     }
 
@@ -998,13 +1172,77 @@ fn scan_row(r: &Row) -> rusqlite::Result<(i64, f64, String)> {
     Ok((r.get(0)?, r.get(1)?, r.get(2)?))
 }
 
-/// Is this another battery than before? One that was finished doesn't start again by itself, and after a pause in the
-/// packets the charger's own clock tells: it only goes forward.
-fn other(t: f64, s: &Slot, cur: &Session) -> bool {
-    if s.running && matches!(&*cur.mode, "Ready" | "Error") && !s.finished() {
-        return true;
+/// The first part of a charge.
+fn first(id: &str, before: impl Fn(&str) -> Option<String>) -> String {
+    let mut id = id.to_string();
+    // nobody restarts more often during one charge; only damaged data could go round in a circle
+    for _ in 0..100 {
+        match before(&id) {
+            Some(b) => id = b,
+            None => break,
+        }
     }
-    t - cur.seen >= 15.0 && (s.minutes < cur.minutes || (t - cur.seen > RESUME && s.minutes == 0))
+    id
+}
+
+/// Nobody has listened for a while, or the clock was set.
+fn paused(t: f64, cur: &Session) -> bool {
+    !(-5.0..PAUSE).contains(&(t - cur.seen))
+}
+
+/// Is this another battery than before? One that was finished doesn't start again by itself.
+fn other(t: f64, s: &Slot, cur: &Session) -> bool {
+    (s.running && matches!(&*cur.mode, "Ready" | "Error") && !s.finished()) || (paused(t, cur) && !same(t, s, cur))
+}
+
+/// Next to nothing has happened in the charger since: only the computer's clock was set, or the program started again.
+fn hardly_later(s: &Slot, cur: &Session) -> bool {
+    let little = |a: f64, b: f64| (-1.0..60.0).contains(&(a - b));
+    s.mode == cur.mode
+        && cur.minutes >= 2
+        && (0..=1).contains(&(s.minutes - cur.minutes))
+        && little(s.charged, cur.charged)
+        && little(s.discharged, cur.discharged)
+}
+
+/// Can this be the same charge, after nobody has listened for a while? If in doubt it isn't: two halves are better than one
+/// battery's numbers in another one's history. What the charger does (seen in real charges on 2026-12-25): its clock starts
+/// when the battery is put in, keeps to the real time within a minute in eleven hours, and stands still from the end on, like
+/// both amounts. Each amount also stands still while the other one runs.
+fn same(t: f64, s: &Slot, cur: &Session) -> bool {
+    let equal = |a: f64, b: f64| (a - b).abs() <= 1.0;
+    let ahead = s.minutes - cur.minutes;
+    if matches!(&*cur.mode, "Ready" | "Error") {
+        return s.finished() && ahead.abs() <= 1 && equal(s.charged, cur.charged) && equal(s.discharged, cur.discharged);
+    }
+    if ahead < 0 || (CHOSEN.contains(&s.program) && cur.program.as_deref().is_some_and(|p| p != s.program)) {
+        return false;
+    }
+    let (charged, discharged) = (s.charged - cur.charged, s.discharged - cur.discharged);
+    // these don't need the computer's clock. It can be wrong for a while after a start: two systems on one computer often
+    // disagree about the time zone it is in
+    if s.mode == cur.mode && charged >= -1.0 && discharged >= -1.0 {
+        let other_stands = match s.mode {
+            "Discharging" => cur.charged > 1.0 && equal(s.charged, cur.charged),
+            _ => cur.discharged > 1.0 && equal(s.discharged, cur.discharged),
+        };
+        if hardly_later(s, cur) || other_stands {
+            return true;
+        }
+    }
+    let pause = (t - cur.seen) / 60.0;
+    let (expected, slack) = (cur.minutes as f64 + pause, 3.0 + pause.max(0.0) / 100.0);
+    if !s.finished() {
+        return (s.minutes as f64 - expected).abs() <= slack;
+    }
+    // it has finished in the meantime
+    let fits = match (&*cur.mode, cur.program.as_deref()) {
+        ("Discharging", _) => discharged >= -1.0,
+        (_, Some("Charge")) => charged >= -1.0,
+        (_, Some("Cycle")) if cur.discharged > 1.0 => charged >= -1.0 && equal(s.discharged, cur.discharged),
+        _ => true,
+    };
+    fits && s.minutes as f64 <= expected + slack
 }
 
 /// What is wrong with this battery in this slot.

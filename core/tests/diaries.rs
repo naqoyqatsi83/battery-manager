@@ -277,3 +277,180 @@ fn any_order_gives_the_same() {
     same(&all[1], &all[2]);
     assert!(all[0].batteries().unwrap().len() > 20);
 }
+
+// ---- one computer with two systems ----
+
+/// Two systems that hear the same charger, one after the other.
+struct Two {
+    f: Folder,
+    all: [Store; 2],
+}
+
+impl Two {
+    fn new(name: &str) -> Two {
+        let mut t = Two { f: Folder::new(name), all: [new(), new()] };
+        for s in &mut t.all {
+            s.set("folder", "somewhere").unwrap();
+            s.set_charger(Some("0001"));
+        }
+        t
+    }
+    /// `from` to `to` in minutes, a packet every ten seconds.
+    fn hear(&mut self, who: usize, from: u16, to: u16, row: impl Fn(u16) -> Values) {
+        for i in u32::from(from) * 6..u32::from(to) * 6 {
+            say(&mut self.all[who], 100_000.0 + f64::from(i) * 10.0, &[row((i / 6) as u16)]);
+        }
+    }
+    fn exchange(&mut self) {
+        for _ in 0..2 {
+            for s in &mut self.all {
+                exchange(s, &self.f.0).unwrap();
+            }
+        }
+    }
+    fn battery(&mut self, who: usize, no: i64) -> String {
+        let id = add(&mut self.all[who], no).id;
+        let session = self.all[who].open_sessions()["1"].id.clone();
+        self.all[who].assign(&session, Some(&id)).unwrap();
+        id
+    }
+}
+
+/// A cycle: an hour of charging, five of discharging, and two of charging.
+fn cycle(m: u16) -> Values {
+    let x = f64::from(m);
+    match m {
+        0..60 => ("1", true, "Cycle", "Charging", m, 1.4, 0.5, x * 8.0, 0.0),
+        60..360 => ("1", true, "Cycle", "Discharging", m, 1.2, 0.3, 480.0, (x - 60.0) * 5.0),
+        360..480 => ("1", true, "Cycle", "Charging", m, 1.4, 0.8, (x - 360.0) * 13.0, 1500.0),
+        _ => ("1", false, "Cycle", "Ready", 480, 1.45, 0.0, 1560.0, 1500.0),
+    }
+}
+
+#[test]
+fn a_charge_goes_on_in_the_other_system() {
+    // when the first system stops, the second one starts, and the first one is there again
+    for (off, on, back) in [(30, 33, 200), (100, 104, 300), (350, 365, 400), (100, 500, 600), (400, 404, 500), (40, 370, 470)] {
+        let mut t = Two::new(&format!("there-{off}-{on}"));
+        t.hear(0, 0, 1, cycle);
+        let b = t.battery(0, 7);
+        t.hear(0, 1, off, cycle);
+        t.exchange();
+        t.hear(1, on, back, cycle);
+        assert_eq!(t.all[1].open_sessions()["1"].battery.as_ref(), Some(&b), "{off} {on}");
+        t.exchange();
+        t.hear(0, back + 3, 500.max(back + 10), cycle);
+        say(&mut t.all[0], 200_000.0, &[]);
+        t.exchange();
+        same(&t.all[0], &t.all[1]);
+        let s = t.all[1].sessions(None).unwrap();
+        assert_eq!(s.len(), 1, "{off} {on} {back}: {s:?}");
+        let s = &s[0];
+        assert_eq!((s.started, s.capacity, s.charged, s.battery.as_ref()), (100_000.0, Some(1500.0), 1560.0, Some(&b)), "{off} {on}");
+        assert!(s.ended.is_some() && s.mode == "Ready");
+        // the curve has all parts, whichever system shows it
+        let x = t.all[1].samples(&s.id).unwrap();
+        assert!(x.first().unwrap().t == 100_000.0 && x.last().unwrap().charged == 1560.0 && x.is_sorted_by(|a, b| a.t <= b.t));
+        assert_eq!(t.all[1].capacities().unwrap()[&b], 1500.0);
+        t.all[1].remove_session(&s.id, true).unwrap();
+        assert_eq!((t.all[1].sessions(None).unwrap().len(), t.all[1].removed().unwrap().len()), (0, 1));
+    }
+}
+
+#[test]
+fn another_battery_in_the_meantime() {
+    let mut t = Two::new("meantime");
+    let first = |m: u16| {
+        if m < 30 {
+            ("1", true, "Charge", "Charging", m, 1.4, 0.5, f64::from(m) * 8.0, 0.0)
+        } else {
+            ("1", false, "Charge", "Ready", 30, 1.5, 0.0, 240.0, 0.0)
+        }
+    };
+    t.hear(0, 0, 1, first);
+    let b = t.battery(0, 7);
+    t.hear(0, 1, 40, first);
+    t.exchange();
+    // the first system is off when a cycle begins in the same slot, and only sees its end
+    let second = |m: u16| cycle(m - 100);
+    t.hear(1, 100, 600, second);
+    assert_eq!(t.all[1].open_sessions()["1"].battery, None);
+    // not even known from the folder yet
+    t.hear(0, 610, 620, second);
+    t.exchange();
+    for s in &t.all {
+        let of = s.sessions(Some(&b)).unwrap();
+        assert_eq!((of.len(), of[0].charged, of[0].minutes, of[0].capacity), (1, 240.0, 30, None));
+        assert!(of[0].ended.is_some(), "it isn't in any more");
+    }
+}
+
+#[test]
+fn two_chargers_are_not_mixed_up() {
+    let mut t = Two::new("chargers");
+    t.all[1].set_charger(Some("0002"));
+    t.hear(0, 0, 50, cycle);
+    t.exchange();
+    t.hear(1, 51, 60, cycle);
+    t.hear(0, 50, 60, cycle);
+    t.exchange();
+    let s = t.all[0].sessions(None).unwrap();
+    assert_eq!((s.len(), s.iter().filter(|s| s.ended.is_none()).count()), (2, 2));
+}
+
+#[test]
+fn folder_or_right_time_come_later() {
+    let mut t = Two::new("later");
+    t.hear(0, 0, 40, cycle);
+    // the first minutes without the folder
+    t.hear(1, 43, 45, cycle);
+    assert_eq!(t.all[1].sessions(None).unwrap().len(), 1);
+    t.exchange();
+    t.hear(1, 45, 46, cycle);
+    let s = t.all[1].sessions(None).unwrap();
+    assert_eq!((s.len(), s[0].started), (1, 100_000.0));
+    // an hour behind, until the time is set
+    let mut t = Two::new("zone");
+    t.hear(0, 0, 40, cycle);
+    t.exchange();
+    for i in 0..6 {
+        say(&mut t.all[1], 100_000.0 + 43.0 * 60.0 - 3600.0 + f64::from(i) * 10.0, &[cycle(43)]);
+    }
+    assert_eq!(t.all[1].sessions(None).unwrap().len(), 2);
+    t.hear(1, 44, 46, cycle);
+    assert_eq!(t.all[1].sessions(None).unwrap().len(), 1);
+}
+
+#[test]
+fn points_from_before_the_right_time_are_left_out() {
+    // behind by less than the first part's length, and by more
+    for behind in [1200.0, 7200.0] {
+        let mut t = Two::new(&format!("behind-{behind}"));
+        t.hear(0, 0, 40, cycle);
+        t.exchange();
+        for i in 0..6 {
+            say(&mut t.all[1], 100_000.0 + 43.0 * 60.0 - behind + f64::from(i) * 10.0, &[cycle(43)]);
+        }
+        t.hear(1, 44, 50, cycle);
+        t.exchange();
+        for s in &t.all {
+            let all = s.sessions(None).unwrap();
+            assert_eq!(all.len(), 1);
+            let x = s.samples(&all[0].id).unwrap();
+            assert_eq!(x[0].t, 100_000.0);
+            assert!(x.is_sorted_by(|a, b| a.t <= b.t && a.charged <= b.charged), "{behind}: {x:?}");
+            assert_eq!(x.last().unwrap().charged, 49.0 * 8.0);
+        }
+    }
+    // the first system's clock was two minutes ahead: nothing gets lost
+    let mut t = Two::new("ahead");
+    for i in 0..240 {
+        say(&mut t.all[0], 100_120.0 + f64::from(i) * 10.0, &[cycle((i / 6) as u16)]);
+    }
+    t.exchange();
+    t.hear(1, 40, 42, cycle);
+    t.exchange();
+    let all = t.all[1].sessions(None).unwrap();
+    assert_eq!(all.len(), 1);
+    assert!(t.all[1].samples(&all[0].id).unwrap().iter().any(|x| x.charged == 41.0 * 8.0));
+}
