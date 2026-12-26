@@ -84,13 +84,13 @@ class MainActivity : ComponentActivity() {
         fun button(size: Float, action: () -> Unit) = Button(this).apply { isAllCaps = false; textSize = size; setPadding(2 * space, space, 2 * space, space); setOnClickListener { action() } }
         charger = button(22f) { scan(true) }.apply { text = "Scan the charger" }
         pair = button(16f) { if (link.paired) computers() else scan(false) }
-        box.addView(pair, LinearLayout.LayoutParams(-2, -2).apply { topMargin = 2 * space })
+        box.addView(pair, LinearLayout.LayoutParams(-2, -2).apply { topMargin = space })
         val choices = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         fun choice(name: String, action: (Boolean) -> Unit) = CheckBox(this).apply { text = name; textSize = 16f; setOnClickListener { action(isChecked) } }.also(choices::addView)
         background = choice("Tell me what happens in the charger") { link.background = it; if (it) allowNotices(); Listener.follow(this); show() }
         each = choice("About every finished battery") { link.each = it }
         sound = choice("With sound when finished") { link.sound = it }
-        box.addView(choices, LinearLayout.LayoutParams(-2, -2).apply { topMargin = 2 * space })
+        box.addView(choices, LinearLayout.LayoutParams(-2, -2).apply { topMargin = space; bottomMargin = space })
 
         preview = PreviewView(this)
         hint = text(18f).apply { setBackgroundColor(0xB0000000.toInt()); setTextColor(0xFFFFFFFF.toInt()) }
@@ -115,13 +115,13 @@ class MainActivity : ComponentActivity() {
             addView(light, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.END).apply { setMargins(space, space, space, space) })
         }
         plain = big.currentTextColor
-        val version = text(14f).apply { alpha = .85f; text = "Version ${packageManager.getPackageInfo(packageName, 0).versionName}" }
-        box.addView(version, LinearLayout.LayoutParams(-1, -2).apply { topMargin = space })
-        // the button stays where it is, however much is in the charger
+        val version = text(14f).apply { alpha = .85f; setPadding(0, 0, 0, space / 2); text = "Version ${packageManager.getPackageInfo(packageName, 0).versionName}" }
+        // the button and the version stay where they are, however much is in the charger
         val page = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             addView(ScrollView(context).apply { isFillViewport = true; addView(box, FrameLayout.LayoutParams(-1, -1)) }, LinearLayout.LayoutParams(-1, 0, 1f))
             addView(charger, LinearLayout.LayoutParams(-2, -2).apply { gravity = Gravity.CENTER_HORIZONTAL; topMargin = space / 2; bottomMargin = space / 2 })
+            addView(version, LinearLayout.LayoutParams(-1, -2))
         }
         setContentView(FrameLayout(this).apply {
             addView(page, FrameLayout.LayoutParams(-1, -1)); addView(scanner)
