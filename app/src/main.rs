@@ -57,7 +57,7 @@ impl Data {
 struct Place {
     page: Page,
     battery: Option<String>,
-    session: Option<String>,
+    chosen: Vec<String>,
 }
 
 pub struct App {
@@ -66,9 +66,9 @@ pub struct App {
     page: Page,
     /// The battery whose life is shown, instead of the list.
     battery: Option<String>,
-    /// The charge whose curves are shown.
-    session: Option<String>,
-    curves: Option<draw::Curves>,
+    /// The charges whose curves are shown. In the charger there can be several, one below the other.
+    chosen: Vec<String>,
+    curves: Vec<draw::Curves>,
     here: Place,
     back: Vec<Place>,
     forward: Vec<Place>,
@@ -96,9 +96,9 @@ impl App {
             data: Data::default(),
             page: Page::Charger,
             battery: None,
-            session: None,
-            curves: None,
-            here: Place { page: Page::Charger, battery: None, session: None },
+            chosen: Vec::new(),
+            curves: Vec::new(),
+            here: Place { page: Page::Charger, battery: None, chosen: Vec::new() },
             back: Vec::new(),
             forward: Vec::new(),
             order: HashMap::new(),
@@ -161,15 +161,16 @@ impl App {
     }
 
     fn go(&mut self, page: Page) {
-        (self.page, self.battery, self.session) = (page, None, None);
+        (self.page, self.battery) = (page, None);
+        self.chosen.clear();
         (self.undo, self.show_removed) = (None, false);
     }
 
     /// Remembers what was open before, if that has changed.
     fn step(&mut self) {
         // what was removed can be looked at, but isn't a place to go back to
-        let session = self.session.clone().filter(|id| self.data.sessions.iter().any(|s| s.id == *id));
-        let now = Place { page: self.page, battery: self.battery.clone(), session };
+        let chosen = self.chosen.iter().filter(|id| self.data.sessions.iter().any(|s| s.id == **id)).cloned().collect();
+        let now = Place { page: self.page, battery: self.battery.clone(), chosen };
         if now == self.here {
             return;
         }
@@ -193,16 +194,17 @@ impl App {
             return;
         }
         let (from, to) = if back { (&mut self.back, &mut self.forward) } else { (&mut self.forward, &mut self.back) };
-        while let Some(p) = from.pop() {
+        while let Some(mut p) = from.pop() {
             // deleted in the meantime
-            let gone = p.battery.as_ref().is_some_and(|id| !self.data.by_id.contains_key(id))
-                || p.session.as_ref().is_some_and(|id| !self.data.sessions.iter().any(|s| s.id == *id));
+            let some = !p.chosen.is_empty();
+            p.chosen.retain(|id| self.data.sessions.iter().any(|s| s.id == *id));
+            let gone = p.battery.as_ref().is_some_and(|id| !self.data.by_id.contains_key(id)) || (some && p.chosen.is_empty());
             if gone || p == self.here {
                 continue;
             }
             to.push(std::mem::replace(&mut self.here, p.clone()));
             self.go(p.page);
-            (self.battery, self.session) = (p.battery, p.session);
+            (self.battery, self.chosen) = (p.battery, p.chosen);
             return;
         }
     }
