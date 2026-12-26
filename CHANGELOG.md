@@ -1,0 +1,41 @@
+# Changelog
+
+What is new for the people who use it. The files are on the
+[releases page](https://github.com/naqoyqatsi83/battery-manager/releases).
+
+## Not released yet
+
+### New
+
+- **Compare batteries:** Ctrl + click on several slots shows their curves one below the other (#3)
+- **Phone, several computers:** it stays connected with every paired computer, and each one can be removed (#8)
+- **Phone, every finished battery:** if wanted, it tells about each one, also with a sound (#11)
+- **Phone, a light** for scanning in the dark (#1)
+- **Lists:** the notes have a column, and a click on a column's title sorts
+- **Dates** in the format you like
+- **Back and forward** with the buttons of the mouse, or Alt with the arrows
+- **Windows:** gets the driver for the charger's cable, from the installer or with a button in the window
+
+### Changed
+
+- The curves always say which slot they belong to
+
+## 0.6.1 - 2026-12-25
+
+- **Phone:** the app shows its version at the bottom, and *Connected* in green
+- **Phone:** in light mode the clock and the symbols at the top can be read again
+
+## 0.6.0 - 2026-12-25
+
+- **Stickers from the program itself:** a sheet with the next free numbers, as a PDF in real size, for A4 and Letter
+- A **+** on every sticker shows which way it goes on
+- A single sticker again, from the battery's own page
+
+## 0.5.0 - 2026-12-25
+
+The first release, for Linux and Windows, with an Android app.
+
+- Records every charge in the background, also while the window is closed
+- The life of each battery: measured capacity, ageing, curves
+- The phone asks which battery is in the charger and reads the stickers with its camera
+- One history for several computers through a common folder
