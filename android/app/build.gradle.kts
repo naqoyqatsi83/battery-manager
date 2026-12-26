@@ -2,6 +2,8 @@ plugins { id("com.android.application") }
 
 // from the release's tag; at home the next one
 val version = System.getenv("VERSION") ?: "0.6.1"
+// a build between two releases says so, and has the number of the last release: Android refuses to go back to a lower one
+val test = System.getenv("TEST_BUILD")?.takeIf { it.isNotEmpty() }?.let { "-test.$it" } ?: ""
 val keystore: String? = System.getenv("KEYSTORE_FILE")
 
 android {
@@ -12,7 +14,7 @@ android {
         minSdk = 33
         targetSdk = 37
         versionCode = version.split(".").fold(0) { n, x -> n * 1000 + x.toInt() }
-        versionName = version
+        versionName = version + test
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
     }
     // always the same key, or Android refuses to install a new version over the old one
