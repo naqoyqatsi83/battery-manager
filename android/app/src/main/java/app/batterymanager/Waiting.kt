@@ -20,20 +20,21 @@ import kotlin.concurrent.thread
  * 1. Search (UDP): the computer asks every address in the network, "BMQ1" + 16 random bytes; the answer is "BMA1" + the
  *    same bytes. The answer is as short as the question, so it can't be used to flood somebody else.
  * 2. Talk (TCP, same port): encrypted from the first byte (Noise.kt), with the key from the QR code. Messages have two
- *    bytes with their length in front. Whoever doesn't know the key is cut off without an answer. The connection then stays
- *    open, so that both can speak at any time; while nothing happens, there is one sign of life every five minutes.
+ *    bytes with their length in front. Every paired computer has its own key and its own connection.
+ *    Whoever knows none of the keys is cut off without an answer. The connection then stays open, so that both can speak
+ *    at any time; while nothing happens, there is one sign of life every five minutes.
  */
-class Waiting(private val phone: String, private val key: () -> ByteArray?, private val events: Events, private val at: InetAddress? = null) {
+class Waiting(private val phone: String, private val keys: () -> List<Computers.One>, private val events: Events, private val at: InetAddress? = null) {
     interface Events {
         /** Ties the search to the Wi-Fi, so that the answer doesn't leave through a VPN. */
         fun tie(socket: DatagramSocket) {}
         /** Something has arrived: keeps the phone awake until it is dealt with. */
         fun awake() {}
-        fun met(computer: String) {}
-        fun left() {}
+        fun met(id: String, name: String) {}
+        fun left(id: String) {}
         fun stranger() {}
-        /** The answer to a message of the paired computer; null: none. */
-        fun message(text: String): String? = null
+        /** The answer to a message of a paired computer; null: none. */
+        fun message(id: String, text: String): String? = null
     }
 
     private class Talk(val socket: Socket, private val channel: Noise.Channel) {
@@ -44,10 +45,10 @@ class Waiting(private val phone: String, private val key: () -> ByteArray?, priv
 
     @Volatile private var udp: DatagramSocket? = null
     @Volatile private var tcp: ServerSocket? = null
-    @Volatile private var talk: Talk? = null
+    private val talks = HashMap<String, Talk>()
     private val strangers = Semaphore(4)
 
-    val connected get() = talk != null
+    fun connected(id: String) = synchronized(talks) { id in talks }
 
     fun start() {
         stop()
@@ -65,12 +66,17 @@ class Waiting(private val phone: String, private val key: () -> ByteArray?, priv
     }
 
     fun stop() {
-        udp?.close(); tcp?.close(); talk?.socket?.close()
+        udp?.close(); tcp?.close()
+        everybody().forEach { it.socket.close() }
         udp = null; tcp = null
     }
 
-    /** Tells the computer something without being asked. Not from the main thread. False: it isn't there. */
-    fun tell(text: String): Boolean = try { talk?.send(text) != null } catch (_: IOException) { false }
+    private fun everybody() = synchronized(talks) { talks.values.toList() }
+
+    fun hangUp(id: String) { synchronized(talks) { talks[id] }?.socket?.close() }
+
+    /** Tells all computers that are there something without being asked. Not from the main thread. */
+    fun tell(text: String) = everybody().forEach { try { it.send(text) } catch (_: IOException) {} }
 
     private fun untilClosed(closed: () -> Boolean, step: () -> Unit) {
         while (!closed()) try { step() } catch (_: Exception) { if (!closed()) Thread.sleep(100) }
@@ -88,46 +94,51 @@ class Waiting(private val phone: String, private val key: () -> ByteArray?, priv
         // nobody who doesn't know the key can keep more than a few threads busy, and those only for five seconds
         if (!strangers.tryAcquire()) return s.close()
         thread(name = "talk", isDaemon = true) {
-            var mine: Talk? = null
+            var mine: Pair<String, Talk>? = null
             try {
                 s.use {
-                    val channel = try { greet(s) } finally { strangers.release() } ?: return@use
-                    val t = Talk(s, channel.second)
-                    mine = t
+                    val (id, name, channel) = try { greet(s) } finally { strangers.release() } ?: return@use
+                    val t = Talk(s, channel)
+                    mine = id to t
                     // the newest one counts: after a restart of the computer the old one is a ghost
-                    val before = synchronized(this) { talk.also { talk = t } }
-                    before?.socket?.close()
-                    events.met(channel.first)
+                    synchronized(talks) { talks.put(id, t) }?.socket?.close()
+                    // removed while it was connecting
+                    if (keys().none { it.id == id }) return@use
+                    events.met(id, name)
                     s.soTimeout = QUIET
                     val input = DataInputStream(s.getInputStream())
                     while (true) {
-                        val text = channel.second.open(read(input))
+                        val text = channel.open(read(input))
                         events.awake()
-                        events.message(text)?.let(t::send)
+                        events.message(id, text)?.let(t::send)
                     }
                 }
             } catch (_: IOException) {
             } catch (_: GeneralSecurityException) {
             } finally {
-                val last = synchronized(this) { (mine != null && talk === mine).also { if (it) talk = null } }
-                if (last) events.left()
+                mine?.let { (id, t) -> if (synchronized(talks) { talks.remove(id, t) }) events.left(id) }
             }
         }
     }
 
-    /** The computer's name and the encrypted channel, or null if it isn't the paired one. */
-    private fun greet(s: Socket): Pair<String, Noise.Channel>? {
+    /** The id of the computer's key, its name and the encrypted channel, or null if it isn't a paired one. */
+    private fun greet(s: Socket): Triple<String, String, Noise.Channel>? {
         s.soTimeout = 5000
-        val noise = Noise(key() ?: return null, PROLOGUE)
+        val all = keys().ifEmpty { return null }
         val input = DataInputStream(s.getInputStream())
         events.awake()
-        val computer = try { plain(String(noise.read(read(input)))) } catch (_: GeneralSecurityException) { events.stranger(); return null }
+        val hello = read(input)
+        // it doesn't say which key it has: the right one is the one that fits
+        val (id, noise, name) = all.firstNotNullOfOrNull {
+            val noise = Noise(it.key, PROLOGUE)
+            try { Triple(it.id, noise, plain(String(noise.read(hello)))) } catch (_: GeneralSecurityException) { null }
+        } ?: run { events.stranger(); return null }
         val (answer, channel) = noise.write(phone.toByteArray())
         write(s.getOutputStream(), answer)
         // only this proves that it isn't a recording of an earlier hello
         if (channel.open(read(input)) != "ready") return null
         write(s.getOutputStream(), channel.seal("ready"))
-        return computer to channel
+        return Triple(id, name, channel)
     }
 
     companion object {

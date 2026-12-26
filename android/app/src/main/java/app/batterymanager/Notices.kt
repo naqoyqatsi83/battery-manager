@@ -7,7 +7,7 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 
-/** What the app says while it is closed. Three channels, so that each can be made loud or silent in the phone's settings. */
+/** What the app says while it is closed. Several channels, so that each can be made loud or silent in the phone's settings. */
 object Notices {
     const val LISTENING = 1
     private const val ASK = 2
@@ -17,7 +17,9 @@ object Notices {
         createNotificationChannels(listOf(
             NotificationChannel("ask", "New battery in the charger", NotificationManager.IMPORTANCE_HIGH).apply { description = "Asks to scan the charger when nobody knows what is in it" },
             // silent: a charge may end in the middle of the night
-            NotificationChannel("ready", "Everything is charged", NotificationManager.IMPORTANCE_LOW),
+            NotificationChannel("ready", "Batteries are finished", NotificationManager.IMPORTANCE_LOW),
+            // Android never lets an app make a channel louder, so this is another one
+            NotificationChannel("ready-sound", "Batteries are finished, with sound", NotificationManager.IMPORTANCE_DEFAULT),
             NotificationChannel("listening", "Connection to the computer", NotificationManager.IMPORTANCE_MIN).apply { setShowBadge(false) },
         ))
     }
@@ -38,8 +40,8 @@ object Notices {
         return (p.getString(name, null) != key).also { if (it) p.edit().putString(name, key).apply() }
     }
 
-    fun ask(c: Context, key: String, slots: List<String>) {
-        if (!news(c, "ask", key)) return
+    fun ask(c: Context, from: String, key: String, slots: List<String>) {
+        if (!news(c, "ask $from", key)) return
         val where = question(slots)
         manager(c).notify(ASK, build(c, "ask", where, "Tap to scan the charger.", true).build())
     }
@@ -52,9 +54,17 @@ object Notices {
 
     fun clear(c: Context) = manager(c).cancel(ASK)
 
-    fun ready(c: Context, key: String, text: String) {
-        if (news(c, "ready", key)) manager(c).notify(READY, build(c, "ready", "The charger is ready", text, false).build())
+    fun ready(c: Context, from: String, key: String, text: String, show: Boolean, sound: Boolean) {
+        if (news(c, "ready $from", key) && show) manager(c).notify(READY, build(c, channel(sound), "The charger is ready", text, false).build())
     }
+
+    /** One or more batteries that have finished at about the same time. Earlier ones stay until they are wiped away. */
+    fun done(c: Context, texts: List<String>, sound: Boolean) {
+        val title = if (texts.size == 1) "A battery is finished" else "${texts.size} batteries are finished"
+        manager(c).notify("${System.currentTimeMillis()}", READY, build(c, channel(sound), title, texts.joinToString("\n"), false).build())
+    }
+
+    private fun channel(sound: Boolean) = if (sound) "ready-sound" else "ready"
 
     fun listening(c: Context, text: String): Notification {
         manager(c)

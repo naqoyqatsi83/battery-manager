@@ -390,7 +390,14 @@ fn phone(s: &Shared) {
     }
 }
 
-const NAME: &str = "Battery manager on the computer";
+/// The phone tells its computers apart by this. Not by the computer's own name: nobody was asked whether it may leave.
+const NAME: &str = if cfg!(windows) {
+    "Battery manager on Windows"
+} else if cfg!(target_os = "macos") {
+    "Battery manager on macOS"
+} else {
+    "Battery manager on Linux"
+};
 
 fn address(s: &Shared) -> Option<Ipv4Addr> {
     s.store().setting("phone_address").ok()??.parse().ok()
@@ -424,24 +431,63 @@ fn pairing(s: &Shared) {
 }
 
 const SIGN_OF_LIFE: Duration = Duration::from_secs(300);
+/// Batteries that finish within this time are told together.
+const TOGETHER: Duration = Duration::from_secs(60);
+
+/// Tells about every finished battery once in a connection. The phone knows what it was told in the ones before.
+#[derive(Default)]
+struct Finished {
+    told: Vec<String>,
+    since: Option<Instant>,
+}
+
+impl Finished {
+    /// The message, when it is time for it: at once if nothing else is working, there is nothing to wait for.
+    fn news(&mut self, all: &[(String, String)], last: bool, now: Instant) -> Option<String> {
+        let new: Vec<_> = all.iter().filter(|x| !self.told.contains(&x.0)).collect();
+        if new.is_empty() {
+            self.since = None;
+            return None;
+        }
+        if now - *self.since.get_or_insert(now) < TOGETHER && !last {
+            return None;
+        }
+        let text = new.iter().map(|(id, text)| format!("{id} {text}")).collect::<Vec<_>>().join("\n");
+        self.told = all.iter().map(|x| x.0.clone()).collect();
+        self.since = None;
+        Some(format!("done {text}"))
+    }
+}
 
 /// As long as the connection lasts: collects scans, asks for one when nobody knows what is in the charger, and tells when all
 /// is ready. The phone shows every question only once, by its key.
 fn hold(s: &Shared, mut t: pair::Talk, key: &pair::Key) -> std::io::Result<()> {
     let (mut heard, mut spoken) = (Instant::now(), Instant::now());
     let (mut asked, mut told) = (None, None);
-    t.send("notes")?;
+    let mut finished = Finished::default();
+    let mut collected = false;
     loop {
         if load_key(s).as_ref() != Some(key) {
             return Ok(());
         }
-        let (ask, ready) = {
+        let (ask, ready, done) = {
             let store = s.store();
-            (store.question(now()), store.all_ready().ok().flatten())
+            (store.question(now()), store.all_ready().ok().flatten(), store.finished().unwrap_or_default())
         };
         if ask != asked {
             t.send(&ask.as_ref().map_or("clear".into(), |(key, slots)| format!("ask {key} {}", slots.join(" "))))?;
             (asked, spoken) = (ask, Instant::now());
+        }
+        // without a charger the scans are for another computer. They wait on the phone
+        let charger = s.live().cable == Some(Cable::Connected);
+        if charger && !collected {
+            t.send("notes")?;
+            spoken = Instant::now();
+        }
+        collected = charger;
+        if let Some(text) = finished.news(&done, ready.is_some(), Instant::now()) {
+            t.send(&text)?;
+            spoken = Instant::now();
         }
         if ready != told {
             if let Some((key, text)) = &ready {
@@ -464,7 +510,7 @@ fn hold(s: &Shared, mut t: pair::Talk, key: &pair::Key) -> std::io::Result<()> {
         let Some(m) = t.poll(Duration::from_secs(1))? else { continue };
         heard = Instant::now();
         if m == "new" {
-            t.send("notes")?;
+            collected = false;
         } else if let Some(all) = pair::scans(&m).filter(|a| !a.is_empty()) {
             for x in &all {
                 let numbers: Vec<i64> = x.batteries.iter().map(|&n| n.into()).collect();
@@ -484,6 +530,21 @@ fn hold(s: &Shared, mut t: pair::Talk, key: &pair::Key) -> std::io::Result<()> {
 mod tests {
     use super::*;
     use battery_core::charger::pretend::packet;
+
+    #[test]
+    fn finished_batteries_are_told_together_and_once() {
+        let one = |id: &str| (id.to_string(), format!("Battery {id} is ready"));
+        let (mut f, t) = (Finished::default(), Instant::now());
+        let at = |s| t + Duration::from_secs(s);
+        assert_eq!(f.news(&[], false, t), None);
+        assert_eq!(f.news(&[one("1")], false, t), None);
+        assert_eq!(f.news(&[one("1"), one("2")], false, at(30)), None);
+        assert_eq!(f.news(&[one("1"), one("2")], false, at(61)), Some("done 1 Battery 1 is ready\n2 Battery 2 is ready".into()));
+        assert_eq!(f.news(&[one("1"), one("2")], false, at(300)), None);
+        // the last one doesn't wait
+        assert_eq!(f.news(&[one("2"), one("3")], true, at(400)), Some("done 3 Battery 3 is ready".into()));
+        assert_eq!(f.news(&[one("2"), one("3")], true, at(500)), None);
+    }
 
     #[test]
     fn live_goes_through_the_file() {
