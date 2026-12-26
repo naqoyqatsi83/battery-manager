@@ -1,5 +1,5 @@
 //! The windows in the window: adding, editing, choosing.
-use crate::draw::{ORANGE, RED, dim, duration, strong_button, when};
+use crate::draw::{ORANGE, RED, dim, duration, strong_button};
 use crate::pages::{end, hit, label, tech};
 use crate::stickers::{HOW, Paper, Sheet};
 use crate::{App, Data};
@@ -400,7 +400,12 @@ impl App {
                 let who =
                     self.data.battery(s.battery.as_deref()).map_or("Unknown battery".into(), |b| format!("Battery {}, {}", b.no, label(b)));
                 ui.label(RichText::new(who).strong());
-                ui.label(format!("{}, {}, {}", when(s.started), s.program.as_deref().unwrap_or("no program"), duration(s.minutes)));
+                ui.label(format!(
+                    "{}, {}, {}",
+                    self.data.dates.when(s.started),
+                    s.program.as_deref().unwrap_or("no program"),
+                    duration(s.minutes)
+                ));
                 ui.label(format!("{:.0} mAh in, {:.0} mAh out, {}", s.charged, s.discharged, end(s).0));
                 if let Some(c) = s.capacity {
                     ui.label(RichText::new(format!("It has measured the capacity: {c:.0} mAh. The battery loses this result.")).color(RED));

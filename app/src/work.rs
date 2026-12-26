@@ -306,7 +306,8 @@ fn listen(s: &Shared) {
 
 /// For the demo.
 pub fn pretend(s: &Shared, state: State, at: f64) {
-    s.live().cable = Some(Cable::Connected);
+    // only at the start: the tests pull it out
+    s.live().cable.get_or_insert(Cable::Connected);
     s.hear(state, at);
 }
 
