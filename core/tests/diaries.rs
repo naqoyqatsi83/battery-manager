@@ -420,3 +420,37 @@ fn folder_or_right_time_come_later() {
     t.hear(1, 44, 46, cycle);
     assert_eq!(t.all[1].sessions(None).unwrap().len(), 1);
 }
+
+#[test]
+fn points_from_before_the_right_time_are_left_out() {
+    // behind by less than the first part's length, and by more
+    for behind in [1200.0, 7200.0] {
+        let mut t = Two::new(&format!("behind-{behind}"));
+        t.hear(0, 0, 40, cycle);
+        t.exchange();
+        for i in 0..6 {
+            say(&mut t.all[1], 100_000.0 + 43.0 * 60.0 - behind + f64::from(i) * 10.0, &[cycle(43)]);
+        }
+        t.hear(1, 44, 50, cycle);
+        t.exchange();
+        for s in &t.all {
+            let all = s.sessions(None).unwrap();
+            assert_eq!(all.len(), 1);
+            let x = s.samples(&all[0].id).unwrap();
+            assert_eq!(x[0].t, 100_000.0);
+            assert!(x.is_sorted_by(|a, b| a.t <= b.t && a.charged <= b.charged), "{behind}: {x:?}");
+            assert_eq!(x.last().unwrap().charged, 49.0 * 8.0);
+        }
+    }
+    // the first system's clock was two minutes ahead: nothing gets lost
+    let mut t = Two::new("ahead");
+    for i in 0..240 {
+        say(&mut t.all[0], 100_120.0 + f64::from(i) * 10.0, &[cycle((i / 6) as u16)]);
+    }
+    t.exchange();
+    t.hear(1, 40, 42, cycle);
+    t.exchange();
+    let all = t.all[1].sessions(None).unwrap();
+    assert_eq!(all.len(), 1);
+    assert!(t.all[1].samples(&all[0].id).unwrap().iter().any(|x| x.charged == 41.0 * 8.0));
+}

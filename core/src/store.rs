@@ -682,16 +682,20 @@ impl Store {
         Ok(all.into_iter().map(|s| (removed(&s), s)).map(|(r, s)| (s, r)).collect())
     }
 
-    /// The session itself, and the parts of the same charge that other computers have recorded.
-    fn parts(&self, id: &str) -> Result<Vec<String>> {
+    /// The session itself, and the parts of the same charge that other computers have recorded, each with the one before it.
+    fn parts(&self, id: &str) -> Result<Vec<(String, Option<String>)>> {
         let after: HashMap<String, String> = self
             .query("SELECT id, value FROM fact WHERE kind='session' AND field='after'", [], |r| Ok((r.get(0)?, r.get::<_, String>(1)?)))?
             .into_iter()
             .filter_map(|(id, v)| Some((id, serde_json::from_str(&v).ok()?)))
             .collect();
         let one = first(id, |x| after.get(x).cloned());
-        let mut all: Vec<String> = after.keys().filter(|x| **x != one && first(x, |x| after.get(x).cloned()) == one).cloned().collect();
-        all.push(one);
+        let mut all: Vec<(String, Option<String>)> = after
+            .iter()
+            .filter(|(x, _)| **x != one && first(x, |x| after.get(x).cloned()) == one)
+            .map(|(x, before)| (x.clone(), Some(before.clone())))
+            .collect();
+        all.push((one, None));
         Ok(all)
     }
 
@@ -703,10 +707,23 @@ impl Store {
         self.together(|s| s.put("session", id, json!({"removed": removed})))
     }
 
+    /// The curve, from all parts of the charge.
     pub fn samples(&self, session: &str) -> Result<Vec<Sample>> {
+        let mut parts = Vec::new();
+        for (id, before) in self.parts(session)? {
+            parts.push((id.clone(), before, self.query("SELECT * FROM sample WHERE session=? ORDER BY t", [id], sample)?));
+        }
+        let last: HashMap<String, f64> = parts.iter().filter_map(|(id, _, x)| Some((id.clone(), x.last()?.t))).collect();
         let mut all = Vec::new();
-        for id in self.parts(session)? {
-            all.extend(self.query("SELECT * FROM sample WHERE session=? ORDER BY t", [id], sample)?);
+        for (id, before, mut one) in parts {
+            // The clock can be behind for a moment after a start. What was heard then would be somewhere before the part that
+            // it follows. If all of it is, the other computer's clock was wrong, and leaving out everything helps nobody.
+            if let Some(end) = before.and_then(|b| last.get(&b))
+                && last.get(&id).is_some_and(|t| t >= end)
+            {
+                one.retain(|x| x.t >= *end);
+            }
+            all.extend(one);
         }
         all.sort_by(|a, b| a.t.total_cmp(&b.t));
         Ok(all)
