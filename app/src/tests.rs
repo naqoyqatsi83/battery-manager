@@ -331,6 +331,8 @@ fn a_cable_without_driver() {
     w.app().driver = Some(hear);
     w.steps();
     assert!(w.sees("is installing the driver") && !w.sees("Install the driver"));
+    // the pretend charger goes on in the meantime, and the cable stays as it is
+    std::thread::sleep(Duration::from_millis(1200));
     tell.send(Err("no".into())).unwrap();
     w.steps();
     assert!(w.sees("could not be installed: no.") && w.sees("Install the driver"));
