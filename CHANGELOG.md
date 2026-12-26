@@ -7,6 +7,8 @@ What is new for the people who use it. The files are on the
 
 ### New
 
+- **Two systems on one computer:** a charge goes on when the computer is started with its other system: one battery, one
+  curve, one capacity. Both need this version and the common folder (#7)
 - **Compare batteries:** Ctrl + click on several slots shows their curves one below the other (#3)
 - **Phone, the charger live:** while the app is open it shows every battery in the charger, how far it is, and when it is
   ready. When the computer is gone it shows the last state, marked as old. Needs the new version on both sides (#14)
@@ -21,6 +23,8 @@ What is new for the people who use it. The files are on the
 ### Changed
 
 - The curves always say which slot they belong to
+- After a pause, a charge can't be overwritten any more with the numbers of another battery. If in doubt, a new one
+  begins (#7)
 
 ## 0.6.1 - 2026-12-25
 

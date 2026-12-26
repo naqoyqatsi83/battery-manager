@@ -281,10 +281,18 @@ impl Shared {
 }
 
 fn listen(s: &Shared) {
+    // what the computer's other system has recorded comes first, if the folder can be reached
+    for _ in 0..60 {
+        if s.live().folder.is_some() || !s.store().setting("folder").is_ok_and(|f| f.is_some_and(|f| !f.is_empty())) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(500));
+    }
     let mut port = Port::default();
     let mut symbols = HashMap::new();
     loop {
         for state in port.listen() {
+            s.store().set_charger(port.serial.as_deref());
             // a new find: these lines show whether it really goes from empty to full
             for x in &state.slots {
                 if symbols.insert(x.name, x.symbol) != Some(x.symbol) && x.occupied {
