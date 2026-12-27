@@ -183,8 +183,8 @@ pub fn duration(minutes: i64) -> String {
     if minutes < 60 { format!("{minutes} min") } else { format!("{}:{:02} h", minutes / 60, minutes % 60) }
 }
 
-/// Title, unit, digits, and the lines with name and color.
-type One<'a> = (&'a str, &'a str, usize, Vec<(&'a str, &'a Vec<[f64; 2]>, Color32)>);
+/// Title with unit and digits, the colored words beside it, and the lines with name and the color of every point.
+type One<'a> = (&'a str, &'a str, usize, Vec<(&'a str, Color32)>, Vec<(&'a str, &'a Vec<[f64; 2]>, &'a [Color32])>);
 
 /// The curves of one charge.
 pub struct Curves {
@@ -232,16 +232,21 @@ impl Curves {
         let id = egui::Id::unique(("moment", &self.session));
         let moment: Option<f64> = ui.data(|d| d.get_temp(id));
         let hovered = std::cell::Cell::new(None);
+        // the current has the colors of the capacity: into the battery, or out of it
+        let flow: Vec<Color32> = self.modes.iter().map(|m| if m == "discharging" { ORANGE } else { BLUE }).collect();
+        let (blue, orange) = (vec![BLUE; flow.len()], vec![ORANGE; flow.len()]);
+        let words = [("in", BLUE), ("out", ORANGE)];
+        let flows = words.into_iter().filter(|w| flow.contains(&w.1)).collect();
         let plots: [One; 3] = [
-            ("Voltage", "V", 3, vec![("", &self.volts, BLUE)]),
-            ("Current", "A", 2, vec![("", &self.amps, BLUE)]),
-            ("Capacity", "mAh", 0, vec![("in", &self.charged, BLUE), ("out", &self.discharged, ORANGE)]),
+            ("Voltage", "V", 3, vec![], vec![("", &self.volts, &blue)]),
+            ("Current", "A", 2, flows, vec![("", &self.amps, &flow)]),
+            ("Capacity", "mAh", 0, words.to_vec(), vec![("in", &self.charged, &blue), ("out", &self.discharged, &orange)]),
         ];
-        let one = |ui: &mut Ui, (title, unit, digits, lines): &One| {
+        let one = |ui: &mut Ui, (title, unit, digits, words, lines): &One| {
             ui.horizontal(|ui| {
                 ui.label(RichText::new(format!("{title}, {unit}")).strong());
-                for (name, _, color) in lines.iter().filter(|l| !l.0.is_empty()) {
-                    ui.label(RichText::new(*name).color(*color));
+                for (word, color) in words {
+                    ui.label(RichText::new(*word).color(*color));
                 }
             });
             let from_zero = *unit != "V";
@@ -252,11 +257,13 @@ impl Curves {
                 empty = empty.include_y(room(high, low, false));
             }
             let shown = empty.show(ui, |p| {
-                for (name, points, color) in lines {
-                    p.line(Line::new(*name, PlotPoints::from((*points).clone())).color(*color).width(2.0));
+                for (name, points, colors) in lines {
+                    for (part, color) in parts(colors) {
+                        p.line(Line::new(*name, PlotPoints::from(points[part].to_vec())).color(color).width(2.0));
+                    }
                 }
             });
-            let points: Vec<_> = lines.iter().map(|(_, points, color)| (points.as_slice(), *color)).collect();
+            let points: Vec<_> = lines.iter().map(|(_, points, colors)| (points.as_slice(), *colors)).collect();
             marks(ui, &shown.transform, &points, *digits);
             if let Some(at) = shown.response.hover_pos() {
                 hovered.set(Some(shown.transform.value_from_position(at).x));
@@ -264,7 +271,7 @@ impl Curves {
             if let Some(i) = moment.and_then(|x| nearest(&self.volts, x)) {
                 let values = lines
                     .iter()
-                    .map(|(name, points, color)| (points[i], format!("{:.digits$} {unit} {name}", points[i][1]), *color))
+                    .map(|(name, points, colors)| (points[i], format!("{:.digits$} {unit} {name}", points[i][1]), colors[i]))
                     .collect::<Vec<_>>();
                 let hour = self.volts[i][0];
                 let when = format!("{}, {}\n{}", hours(hour), dates.moment(self.started + hour * 3600.0), self.modes[i]);
@@ -284,6 +291,17 @@ impl Curves {
             ui.ctx().request_repaint();
         }
     }
+}
+
+/// The parts of a line that have one color. Each begins at the last point of the one before, so there is no gap.
+fn parts(colors: &[Color32]) -> Vec<(std::ops::Range<usize>, Color32)> {
+    let mut all = Vec::new();
+    let mut from = 0;
+    for same in colors.chunk_by(|a, b| a == b) {
+        all.push((from.max(1) - 1..from + same.len(), same[0]));
+        from += same.len();
+    }
+    all
 }
 
 /// Where the first of the lowest and of the highest values is.
@@ -306,10 +324,10 @@ fn room(from: f64, to: f64, from_zero: bool) -> f64 {
     to + (to - if from_zero { 0.0 } else { from }) * 0.2
 }
 
-/// The points to mark, with their texts; `true`: the highest. Nothing for zero, and only one when all are the same.
-fn extremes(points: &[[f64; 2]], digits: usize) -> Vec<([f64; 2], String, bool)> {
+/// Which points to mark, with their texts; `true`: the highest. Nothing for zero, and only one when all are the same.
+fn extremes(points: &[[f64; 2]], digits: usize) -> Vec<(usize, String, bool)> {
     let Some([low, high]) = ends(points.iter().map(|p| p[1])) else { return Vec::new() };
-    let one = |i: usize, top| (points[i], format!("{:.digits$}", points[i][1]), top);
+    let one = |i: usize, top| (i, format!("{:.digits$}", points[i][1]), top);
     let mut all = vec![one(high, true), one(low, false)];
     all.dedup_by(|a, b| a.1 == b.1);
     all.retain(|x| x.1.bytes().any(|c| (b'1'..=b'9').contains(&c)));
@@ -317,13 +335,13 @@ fn extremes(points: &[[f64; 2]], digits: usize) -> Vec<([f64; 2], String, bool)>
 }
 
 /// Always to be seen: the highest and the lowest point of every line, with their values.
-fn marks(ui: &Ui, t: &egui_plot::PlotTransform, lines: &[(&[[f64; 2]], Color32)], digits: usize) {
+fn marks(ui: &Ui, t: &egui_plot::PlotTransform, lines: &[(&[[f64; 2]], &[Color32])], digits: usize) {
     let area = *t.frame();
     let p = ui.painter().with_clip_rect(area);
     let mut taken: Vec<Rect> = Vec::new();
-    for (points, color) in lines {
-        for (point, text, top) in extremes(points, digits) {
-            let at = t.position_from_point(&point.into());
+    for (points, colors) in lines {
+        for (i, text, top) in extremes(points, digits) {
+            let (at, color) = (t.position_from_point(&points[i].into()), colors[i]);
             let text = p.layout_no_wrap(text, FontId::proportional(12.5), Color32::from_rgb(14, 15, 18));
             let size = text.size() + vec2(8.0, 2.0);
             // above the highest, below the lowest, or wherever it hides no other one
@@ -337,8 +355,8 @@ fn marks(ui: &Ui, t: &egui_plot::PlotTransform, lines: &[(&[[f64; 2]], Color32)]
             let free = |r: &&Rect| area.contains_rect(**r) && !r.contains(at) && !taken.iter().any(|t| t.intersects(**r));
             let r = *places.iter().find(free).unwrap_or(&places[0]);
             taken.push(r);
-            p.circle(at, 4.0, ui.visuals().faint_bg_color, Stroke::new(2.0, *color));
-            p.rect_filled(r, 3, *color);
+            p.circle(at, 4.0, ui.visuals().faint_bg_color, Stroke::new(2.0, color));
+            p.rect_filled(r, 3, color);
             p.galley(r.min + vec2(4.0, 1.0), text, Color32::BLACK);
         }
     }
@@ -419,7 +437,7 @@ pub fn life(ui: &mut Ui, id: &str, measured: &[(f64, f64)], rated: f64, dates: D
         p.line(Line::new("", PlotPoints::from(points.clone())).color(GREEN).width(2.0));
         p.points(Points::new("", PlotPoints::from(points)).color(GREEN).radius(4.0));
     });
-    marks(ui, &shown.transform, &[(&all, GREEN)], 0);
+    marks(ui, &shown.transform, &[(&all, &vec![GREEN; all.len()])], 0);
     if let Some(i) = shown.response.hover_pos().and_then(|at| nearest(&all, shown.transform.value_from_position(at).x)) {
         let text = format!("{:.0} mAh, {:.0} %", all[i][1], (all[i][1] / rated * 100.0).floor());
         probe(ui, &shown.transform, &[(all[i], text, GREEN)], &day(all[i][0]));
@@ -444,7 +462,7 @@ pub fn qr(ui: &mut Ui, text: &str, size: f32) {
 
 #[cfg(test)]
 mod tests {
-    use super::{Curves, Dates, extremes, nearest};
+    use super::{BLUE, Curves, Dates, ORANGE, extremes, nearest, parts};
     use battery_core::store::{Sample, Session};
     use chrono::TimeZone;
 
@@ -463,7 +481,7 @@ mod tests {
     fn highest_and_lowest() {
         let texts = |all: &[f64], digits| {
             let points: Vec<[f64; 2]> = all.iter().enumerate().map(|(i, v)| [i as f64, *v]).collect();
-            extremes(&points, digits).into_iter().map(|(p, t, top)| (p[0] as i32, t, top)).collect::<Vec<_>>()
+            extremes(&points, digits)
         };
         // the first one, when there are several
         assert_eq!(texts(&[1.2, 1.45, 1.45, 1.1, 1.1], 2), [(1, "1.45".into(), true), (3, "1.10".into(), false)]);
@@ -471,6 +489,13 @@ mod tests {
         assert_eq!(texts(&[0.0, 700.0, 0.2], 0), [(1, "700".into(), true)]);
         assert_eq!(texts(&[0.241, 0.243], 2), [(1, "0.24".into(), true)]);
         assert!(texts(&[0.0, 0.0], 0).is_empty() && texts(&[], 0).is_empty());
+    }
+
+    #[test]
+    fn a_line_with_two_colors_has_no_gap() {
+        assert_eq!(parts(&[BLUE, BLUE, ORANGE, ORANGE, BLUE]), [(0..2, BLUE), (1..4, ORANGE), (3..5, BLUE)]);
+        assert_eq!(parts(&[ORANGE]), [(0..1, ORANGE)]);
+        assert!(parts(&[]).is_empty());
     }
 
     #[test]
