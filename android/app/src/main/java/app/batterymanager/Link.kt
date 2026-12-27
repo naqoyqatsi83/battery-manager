@@ -13,6 +13,7 @@ import android.util.Log
 import java.io.IOException
 import java.net.DatagramSocket
 import java.util.Collections
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import kotlin.concurrent.thread
 
@@ -45,8 +46,16 @@ class Link private constructor(private val app: Context) : Waiting.Events {
     /** The ones that tell about every battery. Versions up to 0.6 only say when all are finished. */
     private val telling = Collections.synchronizedSet(HashSet<String>())
 
+    private val own = "${Version.WORDS} ${app.packageManager.getPackageInfo(app.packageName, 0).versionName}"
+    /** Connected computers: is their program older (-1) or newer (1) than this app? */
+    private val fits = ConcurrentHashMap<String, Int>()
+
     @Volatile private var wifi: Network? = null
     val computer get() = here.values.distinct().joinToString("\n").ifEmpty { null }
+    /** The connected computers with a program that is older than this app. */
+    val older get() = here.filterKeys { fits[it] == -1 }.values.distinct()
+    /** Is a program newer than this app? */
+    val old get() = here.keys.any { fits[it] == 1 }
     var stranger = false; private set
     var vpn = false; private set
     var problem: String? = null; private set
@@ -142,6 +151,7 @@ class Link private constructor(private val app: Context) : Waiting.Events {
     override fun awake() = lock.acquire(5000)
     override fun met(id: String, name: String) {
         computers.met(id, name, System.currentTimeMillis() / 1000)
+        fits.remove(id)
         say.execute { if (looking) waiting.tell("look", id) }
         main.post { if (waiting.connected(id)) { here[id] = name; stranger = false; changed() } }
     }
@@ -153,7 +163,15 @@ class Link private constructor(private val app: Context) : Waiting.Events {
     override fun stranger() { main.post { stranger = true; changed() } }
     override fun message(id: String, text: String): String? {
         val (word, rest) = text.substringBefore(' ') to text.substringAfter(' ', "")
+        // it is the first thing a computer says. One that begins with something else doesn't know it yet
+        if (word != "version" && fits.putIfAbsent(id, -1) == null) changed()
         when (word) {
+            "version" -> {
+                // nonsense is no reason to complain
+                fits[id] = Version.of(rest)?.let { theirs -> Version.of(own)?.let(theirs::compareTo) } ?: 0
+                changed()
+                return "version $own"
+            }
             "ping" -> return "pong"
             "charger" -> { chargers.got(id, rest, System.currentTimeMillis()); main.post { viewer?.invoke() } }
             "ask" -> { asking.add(id); Notices.ask(app, id, rest.substringBefore(' '), rest.substringAfter(' ', "").split(' ').filter { it.isNotEmpty() }) }

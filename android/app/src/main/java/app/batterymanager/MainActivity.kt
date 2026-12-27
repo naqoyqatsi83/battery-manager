@@ -200,6 +200,10 @@ class MainActivity : ComponentActivity() {
         sound.isChecked = link.sound
         val n = link.notes.waiting()
         if (paired && n > 0) detail.append("\n\n${if (n == 1) "1 scan waits" else "$n scans wait"} for the computer")
+        if (paired && link.problem == null) {
+            link.older.forEach { detail.append("\n\n$it is older than this app. Update it there when nothing is charging.") }
+            if (link.old) detail.append("\n\nThis app is older than the program on the computer. Update the app, or some things are missing here.")
+        }
         pair.text = if (paired) "Computers" else "Pair with a computer"
         showCharger()
     }

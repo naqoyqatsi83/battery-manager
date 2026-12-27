@@ -4,6 +4,7 @@ use crate::forms::Form;
 use crate::outlook::{before, hurried, look, outlook};
 use crate::{App, Page};
 use battery_core::charger::{SLOTS, Slot, State, settings};
+use battery_core::pair::Version;
 use battery_core::port::Cable;
 use battery_core::store::{Battery, SIZES, Session, warning};
 use eframe::egui::{self, Align, Color32, Layout, RichText, Sense, Ui, pos2, vec2};
@@ -175,6 +176,7 @@ impl App {
                 },
             );
         }
+        self.versions_note(ui);
         for (a, b) in self.data.conflicts.clone() {
             let text =
                 format!("Two batteries have the number {}: {} and {}. They were added on different computers.", a.no, label(&a), label(&b));
@@ -186,6 +188,32 @@ impl App {
                 }
             });
         }
+    }
+
+    /// The app and the program belong together: with only one of them new, some things are silently missing.
+    fn versions_note(&mut self, ui: &mut Ui) {
+        let (own, app) = (Version::own(), self.shared.live().phone.clone());
+        let Some(app) = app.version.filter(|v| app.paired && *v != own) else { return };
+        // closed: until one of them is another one
+        let both = format!("{own}, {app}");
+        if self.data.versions == both {
+            return;
+        }
+        let busy = self.shared.store().open_sessions().values().any(|s| !matches!(&*s.mode, "Ready" | "Error"));
+        let text = match (app < own, busy) {
+            (true, _) => {
+                "The app on the phone is older than this program. Install the app that belongs to it, or some things are missing there."
+            }
+            (_, true) => {
+                "This program is older than the app on the phone. Install the newer one, but wait until the batteries are finished."
+            }
+            _ => "This program is older than the app on the phone. Install the newer one.",
+        };
+        note(ui, ORANGE, text, |ui| {
+            if ui.button("OK").clicked() {
+                self.act(|s| s.set("versions", &both));
+            }
+        });
     }
 
     /// Windows doesn't know the charger's cable yet.

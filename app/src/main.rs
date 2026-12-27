@@ -46,6 +46,8 @@ pub struct Data {
     dates: draw::Dates,
     /// Remind that no phone is paired; until somebody says that it stays that way.
     ask_phone: bool,
+    /// The versions of program and app whose note was closed.
+    versions: String,
     /// Nobody has decided yet whether the recorder starts at login.
     ask_login: bool,
 }
@@ -147,6 +149,7 @@ impl App {
                 folder: s.setting("folder")?.unwrap_or_default(),
                 dates: draw::Dates::named(&s.setting("dates")?.unwrap_or_default()),
                 ask_phone: s.setting("phone")?.is_none(),
+                versions: s.setting("versions")?.unwrap_or_default(),
                 ask_login: s.setting("login")?.is_none(),
             })
         };

@@ -58,7 +58,7 @@ impl Live {
             Some(Err(e)) => json!(e),
         };
         json!({"packet": self.state.as_ref().map(|s| s.raw.clone()), "at": self.at, "cable": cable, "folder": folder, "paired": self.phone.paired, "connected": self.phone.connected,
-            "phone": self.phone.seen, "guess": self.guess, "recorder": self.recorder})
+            "phone": self.phone.seen, "app": self.phone.version.map(|v| v.to_string()), "guess": self.guess, "recorder": self.recorder})
     }
 
     fn from_json(v: &Value) -> Live {
@@ -79,6 +79,7 @@ impl Live {
                 connected: v["connected"] == true,
                 offer: None,
                 seen: v["phone"][0].as_str().zip(v["phone"][1].as_f64()).map(|(n, t)| (n.into(), t)),
+                version: v["app"].as_str().and_then(pair::Version::from_text),
             },
             guess: v["guess"].as_object().into_iter().flatten().filter_map(|(k, v)| Some((k.clone(), v.as_str()?.into()))).collect(),
             recorder: v["recorder"][0].as_f64().zip(v["recorder"][1].as_f64()),
@@ -94,6 +95,8 @@ pub struct Phone {
     pub offer: Option<pair::Key>,
     /// Name, and when it was here last.
     pub seen: Option<(String, f64)>,
+    /// The version of its app.
+    pub version: Option<pair::Version>,
 }
 
 pub struct Shared {
@@ -472,6 +475,9 @@ impl Finished {
 /// While the app is open on the phone it shows the charger. So often it gets the news.
 const LOOK: Duration = Duration::from_secs(2);
 
+/// An app that hasn't told its version by then is from before that.
+const ANSWER: Duration = Duration::from_secs(30);
+
 /// The charger for the phone.
 fn in_charger(s: &Shared, known: &mut Known) -> String {
     // first the version: what changes while this reads is read again the next time
@@ -507,6 +513,9 @@ fn hold(s: &Shared, mut t: pair::Talk, key: &pair::Key) -> std::io::Result<()> {
     let mut collected = false;
     // when the charger was sent last, while the phone wants it
     let (mut looking, mut known) = (None::<Option<Instant>>, Known::default());
+    // before anything else: this way the app knows a program that is older than this
+    t.send(&format!("version {}", pair::Version::own()))?;
+    let (asked_version, mut answered) = (Instant::now(), false);
     loop {
         if load_key(s).as_ref() != Some(key) {
             return Ok(());
@@ -558,13 +567,21 @@ fn hold(s: &Shared, mut t: pair::Talk, key: &pair::Key) -> std::io::Result<()> {
         if heard.elapsed() > SIGN_OF_LIFE * 2 + Duration::from_secs(30) {
             return Err(std::io::ErrorKind::TimedOut.into());
         }
+        if !answered && asked_version.elapsed() > ANSWER {
+            answered = true;
+            s.live().phone.version = Some(pair::Version::OLD);
+        }
         {
             let mut l = s.live();
             (l.phone.connected, l.phone.seen) = (true, Some((t.phone.clone(), now() - heard.elapsed().as_secs_f64())));
         }
         let Some(m) = t.poll(Duration::from_secs(1))? else { continue };
         heard = Instant::now();
-        if m == "new" {
+        if let Some(v) = m.strip_prefix("version ") {
+            answered = true;
+            // nonsense is no reason to complain
+            s.live().phone.version = pair::Version::from_text(v);
+        } else if m == "new" {
             collected = false;
         } else if m == "look" {
             looking = Some(None);
@@ -662,16 +679,21 @@ mod tests {
         s.hear(parse(&packet(&[("2", true, "Cycle", "Discharging", 60, 1.2, 0.25, 0.0, 250.0)])).unwrap(), now());
         let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let port = l.local_addr().unwrap().port();
+        let other = s.clone();
         let computer = std::thread::spawn(move || {
             let t = pair::Talk::start(Ipv4Addr::LOCALHOST, port, &key, NAME).unwrap();
-            hold(&s, t, &key)
+            hold(&other, t, &key)
         });
         let key = pair::Key::from_text(&std::fs::read_to_string(dir.join("phone.key")).unwrap()).unwrap();
         let mut p = Pretend::accept(&l, &key);
+        // the versions come first
+        assert_eq!(p.hear().unwrap(), format!("version {}", pair::Version::own()));
+        p.say("version 7 0.6.1-test.3");
         // nobody has asked for it
         while let Ok(m) = p.hear() {
             assert!(!m.starts_with("charger "), "{m}");
         }
+        assert_eq!(s.live().phone.version, pair::Version::from_text("7 0.6.1"));
         p.say("look");
         let mut seen = Vec::new();
         while seen.len() < 2 {
@@ -696,7 +718,8 @@ mod tests {
     #[test]
     fn live_goes_through_the_file() {
         let state = parse(&packet(&[("2", true, "Cycle", "Discharging", 60, 1.2, 0.25, 0.0, 250.0)]));
-        let phone = Phone { paired: true, connected: true, offer: None, seen: Some(("Phone".into(), 5.5)) };
+        let phone =
+            Phone { paired: true, connected: true, offer: None, seen: Some(("Phone".into(), 5.5)), version: Some(pair::Version::own()) };
         let guess = HashMap::from([("3".to_string(), "abc".to_string())]);
         for (cable, folder) in [
             (Some(Cable::Connected), Some(Ok(7.5))),
@@ -715,6 +738,7 @@ mod tests {
                 recorder: Some((1.0, now())),
             };
             let m = Live::from_json(&serde_json::from_str(&l.to_json().to_string()).unwrap());
+            assert_eq!(m.phone.version, phone.version);
             assert_eq!(
                 (m.state, m.at, m.cable, m.folder, m.phone.paired && m.phone.connected, m.phone.seen, m.guess, m.recorder.map(|r| r.0)),
                 (state.clone(), l.at, cable, folder, true, phone.seen.clone(), guess.clone(), Some(1.0))
