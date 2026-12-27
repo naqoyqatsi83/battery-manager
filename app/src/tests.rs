@@ -289,6 +289,8 @@ fn sorted_lists_and_dates() {
     w.click("No.");
     assert_eq!(w.first(&["1", "9", "10", "12"]), "12");
     w.shot("sorted");
+    w.click("No.");
+    assert!(w.app().order.is_empty() && w.first(&["1", "9", "10", "12"]) == "1");
     // the row that is clicked is the one that opens
     w.click("12");
     let id = w.app().battery.clone();

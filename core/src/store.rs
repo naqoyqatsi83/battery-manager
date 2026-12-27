@@ -36,6 +36,7 @@ const PATIENCE: f64 = 40.0;
 /// The charger can notice a battery this much later than the phone.
 const LATE: f64 = 90.0;
 
+/// `heat`: the charger's temperature at a sample. Not a column there: older versions could not write samples any more.
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS setting(name TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS fact(kind TEXT, id TEXT, field TEXT, value TEXT NOT NULL, t INTEGER NOT NULL, device TEXT NOT NULL,
@@ -45,6 +46,7 @@ CREATE TABLE IF NOT EXISTS session(id TEXT PRIMARY KEY, device TEXT NOT NULL, sl
   discharged REAL NOT NULL, capacity REAL, error INTEGER NOT NULL, told REAL);
 CREATE TABLE IF NOT EXISTS sample(session TEXT NOT NULL, t REAL NOT NULL, v REAL NOT NULL, a REAL NOT NULL, charged REAL NOT NULL,
   discharged REAL NOT NULL, mode TEXT NOT NULL, PRIMARY KEY(session, t)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS heat(session TEXT NOT NULL, t REAL NOT NULL, value INTEGER NOT NULL, PRIMARY KEY(session, t)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS scan(id INTEGER PRIMARY KEY, time REAL NOT NULL, batteries TEXT NOT NULL, problem TEXT);
 CREATE TABLE IF NOT EXISTS own(seq INTEGER PRIMARY KEY, line TEXT NOT NULL, file INTEGER);
 CREATE TABLE IF NOT EXISTS own_file(n INTEGER PRIMARY KEY, size INTEGER NOT NULL);
@@ -114,6 +116,8 @@ pub struct Sample {
     pub charged: f64,
     pub discharged: f64,
     pub mode: String,
+    /// Of the whole charger, see `State::temperature`.
+    pub temperature: Option<i64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -175,6 +179,8 @@ fn session(r: &Row) -> rusqlite::Result<Session> {
 const SESSIONS: &str =
     "SELECT s.*, f.value battery FROM session s LEFT JOIN fact f ON f.kind='session' AND f.id=s.id AND f.field='battery'";
 
+const SAMPLES: &str = "SELECT x.*, h.value temperature FROM sample x LEFT JOIN heat h ON h.session=x.session AND h.t=x.t";
+
 fn sample(r: &Row) -> rusqlite::Result<Sample> {
     Ok(Sample {
         t: r.get("t")?,
@@ -183,6 +189,7 @@ fn sample(r: &Row) -> rusqlite::Result<Sample> {
         charged: r.get("charged")?,
         discharged: r.get("discharged")?,
         mode: r.get("mode")?,
+        temperature: r.get("temperature")?,
     })
 }
 
@@ -407,10 +414,18 @@ impl Store {
                     return Ok(false);
                 };
                 self.db.execute("INSERT OR IGNORE INTO sample VALUES(?,?,?,?,?,?,?)", params![id, from + dt, v, a, c, d, mode])?;
+                self.heat(id, from + dt, r[6].as_i64())?;
             }
             return Ok(true);
         }
         Ok(false)
+    }
+
+    fn heat(&self, session: &str, t: f64, value: Option<i64>) -> Result<()> {
+        if let Some(x) = value {
+            self.db.execute("INSERT OR IGNORE INTO heat VALUES(?,?,?)", params![session, t, x])?;
+        }
+        Ok(())
     }
 
     /// Writes a session into the diary: when it is finished, and again when the battery is out.
@@ -421,12 +436,16 @@ impl Store {
         // only what is new, and only where something but the ever wobbling current has changed
         let mut rows = Vec::new();
         let mut last: Option<Sample> = None;
-        for x in self.query("SELECT * FROM sample WHERE session=? AND t>? ORDER BY t", params![id, told], sample)? {
+        for x in self.query(&format!("{SAMPLES} WHERE x.session=? AND x.t>? ORDER BY x.t"), params![id, told], sample)? {
             if last
                 .as_ref()
                 .is_none_or(|l| (l.v, l.charged, l.discharged, &l.mode) != (x.v, x.charged, x.discharged, &x.mode) || x.t - l.t > 600.0)
             {
-                rows.push(json!([((x.t - s.started) * 10.0).round() / 10.0, x.v, x.a, x.charged, x.discharged, x.mode]));
+                let mut row = vec![json!(((x.t - s.started) * 10.0).round() / 10.0), json!(x.v), json!(x.a)];
+                row.extend([json!(x.charged), json!(x.discharged), json!(x.mode)]);
+                // at the end: versions that don't know it don't look there
+                row.extend(x.temperature.map(|t| json!(t)));
+                rows.push(Value::Array(row));
                 last = Some(x);
             }
         }
@@ -711,7 +730,7 @@ impl Store {
     pub fn samples(&self, session: &str) -> Result<Vec<Sample>> {
         let mut parts = Vec::new();
         for (id, before) in self.parts(session)? {
-            parts.push((id.clone(), before, self.query("SELECT * FROM sample WHERE session=? ORDER BY t", [id], sample)?));
+            parts.push((id.clone(), before, self.query(&format!("{SAMPLES} WHERE x.session=? ORDER BY x.t"), [id], sample)?));
         }
         let last: HashMap<String, f64> = parts.iter().filter_map(|(id, _, x)| Some((id.clone(), x.last()?.t))).collect();
         let mut all = Vec::new();
@@ -784,7 +803,7 @@ impl Store {
         self.together(|s| {
             let before: HashSet<String> = s.open.values().map(|x| x.id.clone()).collect();
             for slot in &state.slots {
-                s.slot(t, slot, state.chemistry)?;
+                s.slot(t, slot, state)?;
             }
             if s.open.values().any(|x| !before.contains(&x.id)) {
                 for (id, time, batteries) in
@@ -797,7 +816,7 @@ impl Store {
         })
     }
 
-    fn slot(&mut self, t: f64, s: &Slot, chemistry: &str) -> Result<()> {
+    fn slot(&mut self, t: f64, s: &Slot, state: &State) -> Result<()> {
         let gone = match self.open.get(s.name) {
             Some(cur) => !s.occupied || other(t, s, cur) || (paused(t, cur) && !hardly_later(s, cur) && self.went_on(cur)?),
             None => false,
@@ -824,7 +843,7 @@ impl Store {
                 started: t,
                 seen: t,
                 ended: None,
-                chemistry: if s.name < "A" { chemistry } else { "NiMH" }.into(),
+                chemistry: if s.name < "A" { state.chemistry } else { "NiMH" }.into(),
                 program: None,
                 mode: s.mode.into(),
                 minutes: s.minutes,
@@ -874,7 +893,15 @@ impl Store {
             params![t, cur.program, cur.mode, cur.minutes, cur.charged, cur.discharged, cur.capacity, cur.error, cur.id],
         )?;
         let id = cur.id.clone();
-        let new = Sample { t, v: s.volts, a: s.amps, charged: s.charged, discharged: s.discharged, mode: s.mode.into() };
+        let new = Sample {
+            t,
+            v: s.volts,
+            a: s.amps,
+            charged: s.charged,
+            discharged: s.discharged,
+            mode: s.mode.into(),
+            temperature: state.temperature,
+        };
         let keep = self.last.get(s.name).is_none_or(|old| {
             old.mode != new.mode
                 || t - old.t >= AT_LEAST
@@ -885,6 +912,7 @@ impl Store {
                 "INSERT OR IGNORE INTO sample VALUES(?,?,?,?,?,?,?)",
                 params![id, t, new.v, new.a, new.charged, new.discharged, new.mode],
             )?;
+            self.heat(&id, t, new.temperature)?;
             self.last.insert(s.name.into(), new);
         }
         if s.finished() {
@@ -1163,7 +1191,7 @@ impl Store {
                 if new == 0 {
                     continue;
                 }
-                let mut q = old.prepare_cached("SELECT * FROM sample WHERE session=? ORDER BY t")?;
+                let mut q = old.prepare_cached("SELECT *, NULL temperature FROM sample WHERE session=? ORDER BY t")?;
                 for x in q.query_map([number], sample)? {
                     let x = x?;
                     s.db.execute(
