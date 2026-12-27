@@ -35,6 +35,9 @@ pub struct Data {
     batteries: Vec<Battery>,
     by_id: HashMap<String, usize>,
     capacities: HashMap<String, f64>,
+    past: outlook::Past,
+    /// What was in the chargers of other computers in the last day.
+    elsewhere: Vec<Session>,
     sessions: Vec<Session>,
     removed: Vec<Session>,
     conflicts: Vec<(Battery, Battery)>,
@@ -75,6 +78,10 @@ pub struct App {
     forward: Vec<Place>,
     /// The lists that are sorted by another column than usual, `true`: the largest first.
     order: HashMap<&'static str, (usize, bool)>,
+    /// The widths of columns that were changed with the mouse: list, title, width.
+    widths: HashMap<String, HashMap<String, f32>>,
+    widths_changed: bool,
+    filter: pages::Filter,
     /// Just taken out of the history: can be undone until the page is left.
     undo: Option<Session>,
     /// The history shows what was removed.
@@ -91,6 +98,7 @@ pub struct App {
 
 impl App {
     pub fn new(shared: Arc<work::Shared>) -> App {
+        let widths = shared.store().setting("columns").ok().flatten().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
         App {
             at_login: service::at_login(),
             shared,
@@ -103,6 +111,9 @@ impl App {
             back: Vec::new(),
             forward: Vec::new(),
             order: HashMap::new(),
+            widths,
+            widths_changed: false,
+            filter: Default::default(),
             undo: None,
             show_removed: false,
             find: String::new(),
@@ -120,13 +131,16 @@ impl App {
         let s = self.shared.store();
         let all = || -> battery_core::store::Result<Data> {
             let batteries = s.batteries()?;
+            let sessions = s.sessions(None)?;
             Ok(Data {
                 version,
                 by_id: batteries.iter().enumerate().map(|(i, b)| (b.id.clone(), i)).collect(),
                 batteries,
                 models: s.models()?,
                 capacities: s.capacities()?,
-                sessions: s.sessions(None)?,
+                past: outlook::past(&sessions),
+                elsewhere: s.elsewhere(work::now() - 86400.0)?,
+                sessions,
                 removed: s.removed()?,
                 conflicts: s.conflicts()?,
                 scan: s.open_scan()?,

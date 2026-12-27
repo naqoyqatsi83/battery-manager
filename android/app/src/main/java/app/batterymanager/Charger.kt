@@ -13,6 +13,8 @@ class Slot(j: JSONObject) {
     val no = if (j.isNull("no")) null else j.optInt("no")
     val name = j.text("name")
     val place = j.text("place")
+    /** "950 mAh on the label; held 717 mAh, 26 Dec 2026". Versions before don't say it. */
+    val label = j.text("label")
     /** How full, 0 to 100. */
     val level = j.optInt("level").coerceIn(0, 100)
     val color = j.text("color")

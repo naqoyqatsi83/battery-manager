@@ -753,6 +753,20 @@ impl Store {
         Ok(self.db.query_row("SELECT max(seen) FROM session WHERE device=?", [&self.device], |r| r.get(0))?)
     }
 
+    /// What was in the chargers of other computers, heard after `since`. Not when this computer has heard the same charger
+    /// later: then it knows better.
+    pub fn elsewhere(&self, since: f64) -> Result<Vec<Session>> {
+        let sql = "SELECT s.id FROM session s LEFT JOIN fact c ON c.kind='session' AND c.id=s.id AND c.field='charger'
+             WHERE s.device<>?1 AND s.ended IS NULL AND s.seen>?2 AND NOT EXISTS (
+             SELECT 1 FROM session m JOIN fact d ON d.kind='session' AND d.id=m.id AND d.field='charger' AND d.value=c.value
+             WHERE m.device=?1 AND m.seen>s.seen)";
+        let ids: HashSet<String> = self.query(sql, params![self.device, since], |r| r.get(0))?.into_iter().collect();
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        Ok(self.sessions(None)?.into_iter().filter(|s| s.ended.is_none() && ids.contains(&s.id)).collect())
+    }
+
     /// "Is it still battery ...?"
     pub fn guess(&self, slot: &str) -> Option<&str> {
         let g = self.guess.get(slot)?;

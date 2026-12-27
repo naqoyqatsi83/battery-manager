@@ -399,6 +399,32 @@ fn two_chargers_are_not_mixed_up() {
 }
 
 #[test]
+fn what_is_in_the_charger_of_another_computer() {
+    let mut t = Two::new("elsewhere");
+    t.hear(0, 0, 50, cycle);
+    t.exchange();
+    let there = |t: &Two, who: usize, since: f64| t.all[who].elsewhere(since).unwrap().len();
+    assert_eq!((there(&t, 0, 0.0), there(&t, 1, 0.0)), (0, 1));
+    // too long ago
+    assert_eq!(there(&t, 1, 100_000.0 + 51.0 * 60.0), 0);
+    // the same charger, heard here later with only another slot in use: the battery is out
+    let other = |m: u16| ("3", true, "Charge", "Charging", m, 1.4, 0.5, 5.0, 0.0);
+    t.hear(1, 55, 56, other);
+    assert_eq!(there(&t, 1, 0.0), 0);
+    // another charger says nothing about the first one
+    let mut t = Two::new("elsewhere-2");
+    t.all[1].set_charger(Some("0002"));
+    t.hear(0, 0, 50, cycle);
+    t.exchange();
+    t.hear(1, 55, 56, other);
+    assert_eq!(there(&t, 1, 0.0), 1);
+    // out, and noticed
+    say(&mut t.all[0], 104_000.0, &[]);
+    t.exchange();
+    assert_eq!(there(&t, 1, 0.0), 0);
+}
+
+#[test]
 fn folder_or_right_time_come_later() {
     let mut t = Two::new("later");
     t.hear(0, 0, 40, cycle);
