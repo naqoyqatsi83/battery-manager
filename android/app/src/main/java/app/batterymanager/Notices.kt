@@ -21,7 +21,8 @@ object Notices {
             NotificationChannel("ready", "Batteries are finished", NotificationManager.IMPORTANCE_LOW),
             // Android never lets an app make a channel louder, so this is another one
             NotificationChannel("ready-sound", "Batteries are finished, with sound", NotificationManager.IMPORTANCE_DEFAULT),
-            NotificationChannel("step", "Steps of a program", NotificationManager.IMPORTANCE_LOW),
+            // who switches this on wants to notice it, also on a watch: it buzzes, but makes no sound
+            NotificationChannel("step", "Steps of a program", NotificationManager.IMPORTANCE_DEFAULT).apply { setSound(null, null); enableVibration(true) },
             NotificationChannel("listening", "Connection to the computer", NotificationManager.IMPORTANCE_MIN).apply { setShowBadge(false) },
         ))
     }
@@ -69,7 +70,7 @@ object Notices {
         manager(c).notify("${System.currentTimeMillis()}", READY, build(c, channel(sound), title, texts.joinToString("\n"), false).build())
     }
 
-    /** From "<charge>:<step>" and the text. One for every battery: its next step replaces the last one. Never with a sound. */
+    /** From "<charge>:<step>" and the text. One for every battery: its next step replaces the last one, and buzzes again. */
     fun step(c: Context, news: List<Pair<String, String>>) =
         news.forEach { (key, text) -> parts(text).let { (title, what) -> manager(c).notify(key.substringBefore(':'), STEP, build(c, "step", title, what, false).build()) } }
 

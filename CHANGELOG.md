@@ -15,7 +15,7 @@ What is new for the people who use it. The files are on the
 - **Phone, several computers:** it stays connected with every paired computer, and each one can be removed (#8)
 - **Phone, every finished battery:** if wanted, it tells about each one, also with a sound (#11)
 - **Phone, every step:** if wanted, it also tells when a battery is charged and is being discharged, and what it holds as
-  soon as that is known, without a sound. Off at first; needs the new version on both sides (#31)
+  soon as that is known. It buzzes, without a sound. Off at first; needs the new version on both sides (#31)
 - **Phone, a light** for scanning in the dark (#1)
 - **Lists:** the notes have a column. A click on a column's title sorts, a second one the other way round, a third one
   brings back the usual order (#28). They use the whole width of the window, and the borders between the titles can be
