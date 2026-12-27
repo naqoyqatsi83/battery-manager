@@ -75,8 +75,9 @@ class Waiting(private val phone: String, private val keys: () -> List<Computers.
 
     fun hangUp(id: String) { synchronized(talks) { talks[id] }?.socket?.close() }
 
-    /** Tells all computers that are there something without being asked. Not from the main thread. */
-    fun tell(text: String) = everybody().forEach { try { it.send(text) } catch (_: IOException) {} }
+    /** Tells all computers that are there, or only this one, something without being asked. Not from the main thread. */
+    fun tell(text: String, id: String? = null) =
+        (if (id == null) everybody() else listOfNotNull(synchronized(talks) { talks[id] })).forEach { try { it.send(text) } catch (_: IOException) {} }
 
     private fun untilClosed(closed: () -> Boolean, step: () -> Unit) {
         while (!closed()) try { step() } catch (_: Exception) { if (!closed()) Thread.sleep(100) }

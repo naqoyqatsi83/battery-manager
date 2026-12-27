@@ -39,4 +39,5 @@ dependencies {
     implementation("androidx.camera:camera-view:1.7.0")
     implementation("io.github.zxing-cpp:android:3.2.2")   // reads the codes, on the phone itself
     testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20250517")          // on the phone Android has its own
 }

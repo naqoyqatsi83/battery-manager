@@ -4,6 +4,7 @@
 //! neither a sleeping network drive nor a phone that is not there can hold up the rest. There is only one per user.
 //! The window works on the same database. What is not in there, the charger's last packet for example, the recorder writes
 //! into `live.json` every second.
+use crate::outlook::{Known, for_phone};
 use battery_core::charger::{SLOTS, State, parse};
 use battery_core::port::{Cable, Port};
 use battery_core::store::{Result, Store};
@@ -467,13 +468,37 @@ impl Finished {
     }
 }
 
+/// While the app is open on the phone it shows the charger. So often it gets the news.
+const LOOK: Duration = Duration::from_secs(2);
+
+/// The charger for the phone.
+fn in_charger(s: &Shared, known: &mut Known) -> String {
+    // first the version: what changes while this reads is read again the next time
+    let version = s.version();
+    let (state, at) = {
+        let l = s.live();
+        (l.state.clone(), l.at)
+    };
+    let ago = at.map(|t| now() - t);
+    let store = s.store();
+    if known.version != version
+        && let (Ok(b), Ok(capacities)) = (store.batteries(), store.capacities())
+    {
+        *known = Known { version, batteries: b.into_iter().map(|b| (b.id.clone(), b)).collect(), capacities };
+    }
+    let state = state.filter(|_| ago.is_some_and(|a| a < 6.0));
+    format!("charger {}", for_phone(ago, state.as_ref(), store.open_sessions(), known))
+}
+
 /// As long as the connection lasts: collects scans, asks for one when nobody knows what is in the charger, and tells when all
-/// is ready. The phone shows every question only once, by its key.
+/// is ready. The phone shows every question only once, by its key. While somebody looks at the app, it gets the charger too.
 fn hold(s: &Shared, mut t: pair::Talk, key: &pair::Key) -> std::io::Result<()> {
     let (mut heard, mut spoken) = (Instant::now(), Instant::now());
     let (mut asked, mut told) = (None, None);
     let mut finished = Finished::default();
     let mut collected = false;
+    // when the charger was sent last, while the phone wants it
+    let (mut looking, mut known) = (None::<Option<Instant>>, Known::default());
     loop {
         if load_key(s).as_ref() != Some(key) {
             return Ok(());
@@ -504,6 +529,13 @@ fn hold(s: &Shared, mut t: pair::Talk, key: &pair::Key) -> std::io::Result<()> {
             }
             told = ready;
         }
+        if let Some(sent) = &mut looking
+            && sent.is_none_or(|t| t.elapsed() >= LOOK)
+        {
+            // no sign of life: the phone doesn't answer to this
+            t.send(&in_charger(s, &mut known))?;
+            *sent = Some(Instant::now());
+        }
         if spoken.elapsed() > SIGN_OF_LIFE {
             t.send("ping")?;
             spoken = Instant::now();
@@ -519,6 +551,10 @@ fn hold(s: &Shared, mut t: pair::Talk, key: &pair::Key) -> std::io::Result<()> {
         heard = Instant::now();
         if m == "new" {
             collected = false;
+        } else if m == "look" {
+            looking = Some(None);
+        } else if m == "enough" {
+            looking = None;
         } else if let Some(all) = pair::scans(&m).filter(|a| !a.is_empty()) {
             for x in &all {
                 let numbers: Vec<i64> = x.batteries.iter().map(|&n| n.into()).collect();
@@ -538,6 +574,7 @@ fn hold(s: &Shared, mut t: pair::Talk, key: &pair::Key) -> std::io::Result<()> {
 mod tests {
     use super::*;
     use battery_core::charger::pretend::packet;
+    use std::io::{Read, Write};
 
     #[test]
     fn finished_batteries_are_told_together_and_once() {
@@ -552,6 +589,87 @@ mod tests {
         // the last one doesn't wait
         assert_eq!(f.news(&[one("2"), one("3")], true, at(400)), Some("done 3 Battery 3 is ready".into()));
         assert_eq!(f.news(&[one("2"), one("3")], true, at(500)), None);
+    }
+
+    /// The other end of `pair::Talk`, with what it needs from the protocol.
+    struct Pretend(std::net::TcpStream, snow::TransportState);
+
+    impl Pretend {
+        fn read(c: &mut std::net::TcpStream) -> std::io::Result<Vec<u8>> {
+            let mut len = [0; 2];
+            c.read_exact(&mut len)?;
+            let mut all = vec![0; u16::from_be_bytes(len).into()];
+            c.read_exact(&mut all)?;
+            Ok(all)
+        }
+        fn write(c: &mut std::net::TcpStream, x: &[u8]) {
+            c.write_all(&[&(x.len() as u16).to_be_bytes(), x].concat()).unwrap();
+        }
+        fn accept(l: &std::net::TcpListener, key: &pair::Key) -> Pretend {
+            let mut c = l.accept().unwrap().0;
+            c.set_read_timeout(Some(Duration::from_secs(4))).unwrap();
+            let psk: [u8; 32] = data_encoding::BASE64URL_NOPAD.decode(key.to_text().as_bytes()).unwrap().try_into().unwrap();
+            let b = snow::Builder::new("Noise_NNpsk0_25519_ChaChaPoly_SHA256".parse().unwrap());
+            let mut noise = b.prologue(b"battery-manager 1").unwrap().psk(0, &psk).unwrap().build_responder().unwrap();
+            let mut buf = vec![0; 65535];
+            noise.read_message(&Self::read(&mut c).unwrap(), &mut buf).unwrap();
+            let n = noise.write_message(b"Phone", &mut buf).unwrap();
+            Self::write(&mut c, &buf[..n]);
+            let mut p = Pretend(c, noise.into_transport_mode().unwrap());
+            assert_eq!(p.hear().unwrap(), "ready");
+            p.say("ready");
+            p
+        }
+        fn hear(&mut self) -> std::io::Result<String> {
+            let (all, mut buf) = (Self::read(&mut self.0)?, vec![0; 65535]);
+            let n = self.1.read_message(&all, &mut buf).unwrap();
+            Ok(String::from_utf8(buf[..n].to_vec()).unwrap())
+        }
+        fn say(&mut self, text: &str) {
+            let mut buf = vec![0; 65535];
+            let n = self.1.write_message(text.as_bytes(), &mut buf).unwrap();
+            Self::write(&mut self.0, &buf[..n]);
+        }
+    }
+
+    #[test]
+    fn the_phone_sees_the_charger_only_while_it_looks() {
+        let dir = std::env::temp_dir().join(format!("battery-manager-look-{}", std::process::id()));
+        let s = shared(Some(dir.clone()), egui::Context::default()).unwrap();
+        let key = pair::Key::random().unwrap();
+        save_key(&s, &key).unwrap();
+        s.hear(parse(&packet(&[("2", true, "Cycle", "Discharging", 60, 1.2, 0.25, 0.0, 250.0)])).unwrap(), now());
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port();
+        let computer = std::thread::spawn(move || {
+            let t = pair::Talk::start(Ipv4Addr::LOCALHOST, port, &key, NAME).unwrap();
+            hold(&s, t, &key)
+        });
+        let key = pair::Key::from_text(&std::fs::read_to_string(dir.join("phone.key")).unwrap()).unwrap();
+        let mut p = Pretend::accept(&l, &key);
+        // nobody has asked for it
+        while let Ok(m) = p.hear() {
+            assert!(!m.starts_with("charger "), "{m}");
+        }
+        p.say("look");
+        let mut seen = Vec::new();
+        while seen.len() < 2 {
+            let m = p.hear().unwrap();
+            seen.extend(m.strip_prefix("charger ").map(|x| serde_json::from_str::<Value>(x).unwrap()));
+        }
+        assert_eq!((&seen[0]["slots"][1]["mah"], &seen[0]["slots"][1]["word"]), (&json!(250.0), &json!("discharging")));
+        assert_eq!(seen[1]["slots"][0], json!({"slot": "1"}));
+        // one more may be on its way already
+        p.say("enough");
+        std::thread::sleep(Duration::from_millis(1500));
+        let mut late = 0;
+        while let Ok(m) = p.hear() {
+            late += usize::from(m.starts_with("charger "));
+        }
+        assert!(late <= 1, "{late}");
+        drop(p);
+        assert!(computer.join().unwrap().is_err());
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

@@ -4,6 +4,7 @@
 mod demo;
 mod draw;
 mod forms;
+mod outlook;
 mod pages;
 mod service;
 mod stickers;

@@ -1,3 +1,6 @@
 <resources>
     <color name="good">#4CCB7C</color>
+    <color name="blue">#6FB1F5</color>
+    <color name="orange">#F2A35C</color>
+    <color name="red">#F07A7A</color>
 </resources>

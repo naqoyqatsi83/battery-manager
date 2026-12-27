@@ -10,6 +10,8 @@ What is new for the people who use it. The files are on the
 - **Two systems on one computer:** a charge goes on when the computer is started with its other system: one battery, one
   curve, one capacity. Both need this version and the common folder (#7)
 - **Compare batteries:** Ctrl + click on several slots shows their curves one below the other (#3)
+- **Phone, the charger live:** while the app is open it shows every battery in the charger, how far it is, and when it is
+  ready. When the computer is gone it shows the last state, marked as old. Needs the new version on both sides (#14)
 - **Phone, several computers:** it stays connected with every paired computer, and each one can be removed (#8)
 - **Phone, every finished battery:** if wanted, it tells about each one, also with a sound (#11)
 - **Phone, a light** for scanning in the dark (#1)

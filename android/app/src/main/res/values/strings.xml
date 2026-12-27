@@ -3,4 +3,7 @@
     <color name="bg">#14532D</color>
     <!-- connected: dark enough on white -->
     <color name="good">#1B8A45</color>
+    <color name="blue">#1F6FC4</color>
+    <color name="orange">#B35A00</color>
+    <color name="red">#C62F2F</color>
 </resources>

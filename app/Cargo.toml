@@ -27,3 +27,6 @@ winresource = "0.1"
 
 [dev-dependencies]
 egui_kittest = { version = "0.38", features = ["wgpu", "snapshot"] }
+# a pretend phone
+data-encoding = "2.11"
+snow = "0.10"

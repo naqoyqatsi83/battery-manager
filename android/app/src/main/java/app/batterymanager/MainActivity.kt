@@ -24,6 +24,7 @@ import android.widget.Button
 import android.widget.CheckBox
 import android.widget.FrameLayout
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
@@ -42,6 +43,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var big: TextView
     private lateinit var detail: TextView
     private var plain = 0
+    private lateinit var inside: ChargerView
     private lateinit var pair: Button
     private lateinit var charger: Button
     private lateinit var done: Button
@@ -58,6 +60,8 @@ class MainActivity : ComponentActivity() {
     private var lit = false
     private val link by lazy { Link.get(this) }
     private val watch: () -> Unit = { show() }
+    /** Also without news: they get old. */
+    private val clock = object : Runnable { override fun run() { showCharger(); inside.postDelayed(this, 5000) } }
     private val reading = Executors.newSingleThreadExecutor()
     private val reader = BarcodeReader()
     private var row = emptyList<Int>()
@@ -72,21 +76,21 @@ class MainActivity : ComponentActivity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         val dp = resources.displayMetrics.density
         val space = (16 * dp).toInt()
-        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER }
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER; setPadding(space, 0, space, 0) }
         fun text(size: Float) = TextView(this).apply { textSize = size; gravity = Gravity.CENTER; setPadding(space, space, space, space) }
         big = text(30f).also(box::addView)
         detail = text(18f).also(box::addView)
+        inside = ChargerView(this).also { box.addView(it, LinearLayout.LayoutParams(-1, -2)) }
         fun button(size: Float, action: () -> Unit) = Button(this).apply { isAllCaps = false; textSize = size; setPadding(2 * space, space, 2 * space, space); setOnClickListener { action() } }
         charger = button(22f) { scan(true) }.apply { text = "Scan the charger" }
-        box.addView(charger, LinearLayout.LayoutParams(-2, -2).apply { topMargin = 2 * space })
         pair = button(16f) { if (link.paired) computers() else scan(false) }
-        box.addView(pair, LinearLayout.LayoutParams(-2, -2).apply { topMargin = 2 * space })
+        box.addView(pair, LinearLayout.LayoutParams(-2, -2).apply { topMargin = space })
         val choices = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         fun choice(name: String, action: (Boolean) -> Unit) = CheckBox(this).apply { text = name; textSize = 16f; setOnClickListener { action(isChecked) } }.also(choices::addView)
         background = choice("Tell me what happens in the charger") { link.background = it; if (it) allowNotices(); Listener.follow(this); show() }
         each = choice("About every finished battery") { link.each = it }
         sound = choice("With sound when finished") { link.sound = it }
-        box.addView(choices, LinearLayout.LayoutParams(-2, -2).apply { topMargin = 2 * space })
+        box.addView(choices, LinearLayout.LayoutParams(-2, -2).apply { topMargin = space; bottomMargin = space })
 
         preview = PreviewView(this)
         hint = text(18f).apply { setBackgroundColor(0xB0000000.toInt()); setTextColor(0xFFFFFFFF.toInt()) }
@@ -111,9 +115,16 @@ class MainActivity : ComponentActivity() {
             addView(light, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.END).apply { setMargins(space, space, space, space) })
         }
         plain = big.currentTextColor
-        val version = text(14f).apply { alpha = .85f; text = "Version ${packageManager.getPackageInfo(packageName, 0).versionName}" }
+        val version = text(14f).apply { alpha = .85f; setPadding(0, 0, 0, space / 2); text = "Version ${packageManager.getPackageInfo(packageName, 0).versionName}" }
+        // the button and the version stay where they are, however much is in the charger
+        val page = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(ScrollView(context).apply { isFillViewport = true; addView(box, FrameLayout.LayoutParams(-1, -1)) }, LinearLayout.LayoutParams(-1, 0, 1f))
+            addView(charger, LinearLayout.LayoutParams(-2, -2).apply { gravity = Gravity.CENTER_HORIZONTAL; topMargin = space / 2; bottomMargin = space / 2 })
+            addView(version, LinearLayout.LayoutParams(-1, -2))
+        }
         setContentView(FrameLayout(this).apply {
-            addView(box); addView(version, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM)); addView(scanner)
+            addView(page, FrameLayout.LayoutParams(-1, -1)); addView(scanner)
             setOnApplyWindowInsetsListener { v, i -> i.getInsets(WindowInsets.Type.systemBars()).let { v.setPadding(it.left, it.top, it.right, it.bottom) }; i }
         })
         // dark clock and symbols at the top on a light background
@@ -140,12 +151,20 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         link.watchers.add(watch)
+        link.viewer = ::showCharger
         link.use(this)
+        link.look(true)
+        inside.postDelayed(clock, 5000)
         Listener.follow(this)
         show()
     }
 
-    override fun onStop() { link.watchers.remove(watch); link.leave(this); scanned(); super.onStop() }
+    override fun onStop() {
+        inside.removeCallbacks(clock)
+        link.viewer = null
+        link.look(false)
+        link.watchers.remove(watch); link.leave(this); scanned(); super.onStop()
+    }
     override fun onDestroy() { reading.shutdown(); super.onDestroy() }
 
     private fun show() {
@@ -176,6 +195,15 @@ class MainActivity : ComponentActivity() {
         val n = link.notes.waiting()
         if (paired && n > 0) detail.append("\n\n${if (n == 1) "1 scan waits" else "$n scans wait"} for the computer")
         pair.text = if (paired) "Computers" else "Pair with a computer"
+        showCharger()
+    }
+
+    private fun showCharger() {
+        val now = if (link.paired) link.charger() else null
+        inside.show(now)
+        // the charger is more interesting than the connection
+        big.textSize = if (now == null) 30f else 20f
+        detail.textSize = if (now == null) 18f else 14f
     }
 
     /** The paired ones: a tap on one removes it. */
