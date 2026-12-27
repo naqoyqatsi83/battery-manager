@@ -173,6 +173,38 @@ fn says_when_all_is_ready() {
 }
 
 #[test]
+fn every_step_of_a_program() {
+    let mut c = Charger::new();
+    let b = c.batteries(1);
+    let steps = |c: &Charger| c.s.steps().unwrap();
+    let texts = |c: &Charger| steps(c).into_iter().map(|x| x.1).collect::<Vec<_>>();
+    c.say(3, &[("1", true, "Cycle", "Charging", 1, 1.4, 1.0, 100.0, 0.0), ("2", true, "Check", "Discharging", 1, 1.2, 0.3, 0.0, 50.0)]);
+    let one = c.s.open_sessions()["1"].id.clone();
+    c.s.assign(&one, Some(&b[0].id)).unwrap();
+    // the first step is no news, and neither is a simple charge
+    c.say(1, &[("1", true, "Cycle", "Charging", 1, 1.4, 1.0, 100.0, 0.0), ("3", true, "Charge", "Charging", 1, 1.4, 1.0, 100.0, 0.0)]);
+    assert!(steps(&c).is_empty(), "{:?}", steps(&c));
+    c.say(3, &[("1", true, "Cycle", "Discharging", 90, 1.2, 0.3, 900.0, 5.0), ("2", true, "Check", "Discharging", 1, 1.2, 0.3, 0.0, 50.0)]);
+    let first = steps(&c)[0].0.clone();
+    assert_eq!(texts(&c), ["Battery 1 in slot 1 is charged, now it is being discharged"]);
+    c.say(
+        3,
+        &[("1", true, "Cycle", "Discharging", 95, 1.2, 0.3, 900.0, 700.0), ("2", true, "Check", "Charging", 60, 1.4, 1.0, 3.0, 312.0)],
+    );
+    assert_eq!(steps(&c)[0].0, first, "still the same step");
+    assert_eq!(texts(&c)[1], "The battery in slot 2 had 312 mAh left, now it is being charged");
+    c.say(3, &[("1", true, "Cycle", "Charging", 200, 1.4, 1.0, 10.0, 717.0)]);
+    let rated = c.s.batteries().unwrap()[0].model.rated;
+    assert_eq!(texts(&c), [format!("Battery 1 in slot 1 holds 717 of {rated} mAh, now it is being charged again")]);
+    // the same charge, another step
+    let second = steps(&c)[0].0.clone();
+    assert!(second != first && second.split(':').next() == first.split(':').next());
+    c.say(3, &[("1", false, "Cycle", "Ready", 300, 1.4, 0.0, 800.0, 717.0)]);
+    assert!(steps(&c).is_empty());
+    assert_eq!(c.s.finished().unwrap()[0].0, first.split(':').next().unwrap());
+}
+
+#[test]
 fn scan_fills_the_slots_in_order() {
     let mut c = Charger::new();
     let b = c.batteries(5);

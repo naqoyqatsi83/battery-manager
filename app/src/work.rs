@@ -444,7 +444,7 @@ const SIGN_OF_LIFE: Duration = Duration::from_secs(300);
 /// Batteries that finish within this time are told together.
 const TOGETHER: Duration = Duration::from_secs(60);
 
-/// Tells about every finished battery once in a connection. The phone knows what it was told in the ones before.
+/// Tells about every finished battery, or every step, once in a connection. The phone knows what it was told in the ones before.
 #[derive(Default)]
 struct Finished {
     told: Vec<String>,
@@ -453,7 +453,7 @@ struct Finished {
 
 impl Finished {
     /// The message, when it is time for it: at once if nothing else is working, there is nothing to wait for.
-    fn news(&mut self, all: &[(String, String)], last: bool, now: Instant) -> Option<String> {
+    fn news(&mut self, word: &str, all: &[(String, String)], last: bool, now: Instant) -> Option<String> {
         let new: Vec<_> = all.iter().filter(|x| !self.told.contains(&x.0)).collect();
         if new.is_empty() {
             self.since = None;
@@ -465,7 +465,7 @@ impl Finished {
         let text = new.iter().map(|(id, text)| format!("{id} {text}")).collect::<Vec<_>>().join("\n");
         self.told = all.iter().map(|x| x.0.clone()).collect();
         self.since = None;
-        Some(format!("done {text}"))
+        Some(format!("{word} {text}"))
     }
 }
 
@@ -503,7 +503,7 @@ fn in_charger(s: &Shared, known: &mut Known) -> String {
 fn hold(s: &Shared, mut t: pair::Talk, key: &pair::Key) -> std::io::Result<()> {
     let (mut heard, mut spoken) = (Instant::now(), Instant::now());
     let (mut asked, mut told) = (None, None);
-    let mut finished = Finished::default();
+    let (mut finished, mut stepped) = (Finished::default(), Finished::default());
     let mut collected = false;
     // when the charger was sent last, while the phone wants it
     let (mut looking, mut known) = (None::<Option<Instant>>, Known::default());
@@ -511,9 +511,14 @@ fn hold(s: &Shared, mut t: pair::Talk, key: &pair::Key) -> std::io::Result<()> {
         if load_key(s).as_ref() != Some(key) {
             return Ok(());
         }
-        let (ask, ready, done) = {
+        let (ask, ready, done, steps) = {
             let store = s.store();
-            (store.question(now()), store.all_ready().ok().flatten(), store.finished().unwrap_or_default())
+            (
+                store.question(now()),
+                store.all_ready().ok().flatten(),
+                store.finished().unwrap_or_default(),
+                store.steps().unwrap_or_default(),
+            )
         };
         if ask != asked {
             t.send(&ask.as_ref().map_or("clear".into(), |(key, slots)| format!("ask {key} {}", slots.join(" "))))?;
@@ -526,8 +531,10 @@ fn hold(s: &Shared, mut t: pair::Talk, key: &pair::Key) -> std::io::Result<()> {
             spoken = Instant::now();
         }
         collected = charger;
-        if let Some(text) = finished.news(&done, ready.is_some(), Instant::now()) {
-            t.send(&text)?;
+        // the phone decides whether somebody wants to know about the steps
+        let news = [finished.news("done", &done, ready.is_some(), Instant::now()), stepped.news("step", &steps, false, Instant::now())];
+        for text in news.iter().flatten() {
+            t.send(text)?;
             spoken = Instant::now();
         }
         if ready != told {
@@ -589,14 +596,20 @@ mod tests {
         let one = |id: &str| (id.to_string(), format!("Battery {id} is ready"));
         let (mut f, t) = (Finished::default(), Instant::now());
         let at = |s| t + Duration::from_secs(s);
-        assert_eq!(f.news(&[], false, t), None);
-        assert_eq!(f.news(&[one("1")], false, t), None);
-        assert_eq!(f.news(&[one("1"), one("2")], false, at(30)), None);
-        assert_eq!(f.news(&[one("1"), one("2")], false, at(61)), Some("done 1 Battery 1 is ready\n2 Battery 2 is ready".into()));
-        assert_eq!(f.news(&[one("1"), one("2")], false, at(300)), None);
+        assert_eq!(f.news("done", &[], false, t), None);
+        assert_eq!(f.news("done", &[one("1")], false, t), None);
+        assert_eq!(f.news("done", &[one("1"), one("2")], false, at(30)), None);
+        assert_eq!(f.news("done", &[one("1"), one("2")], false, at(61)), Some("done 1 Battery 1 is ready\n2 Battery 2 is ready".into()));
+        assert_eq!(f.news("done", &[one("1"), one("2")], false, at(300)), None);
         // the last one doesn't wait
-        assert_eq!(f.news(&[one("2"), one("3")], true, at(400)), Some("done 3 Battery 3 is ready".into()));
-        assert_eq!(f.news(&[one("2"), one("3")], true, at(500)), None);
+        assert_eq!(f.news("done", &[one("2"), one("3")], true, at(400)), Some("done 3 Battery 3 is ready".into()));
+        assert_eq!(f.news("done", &[one("2"), one("3")], true, at(500)), None);
+        // a step that is over within the minute isn't told
+        let mut f = Finished::default();
+        assert_eq!(f.news("step", &[one("1:out0")], false, t), None);
+        assert_eq!(f.news("step", &[], false, at(30)), None);
+        assert_eq!(f.news("step", &[one("1:in717")], false, at(70)), None);
+        assert_eq!(f.news("step", &[one("1:in717")], false, at(131)), Some("step 1:in717 Battery 1:in717 is ready".into()));
     }
 
     /// The other end of `pair::Talk`, with what it needs from the protocol.

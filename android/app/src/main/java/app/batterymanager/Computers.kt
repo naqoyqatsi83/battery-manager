@@ -25,13 +25,13 @@ class Computers(private val load: () -> String, private val save: (String) -> Un
     @Synchronized fun met(id: String, name: String, now: Long) = put(all().map { if (it.id == id) One(it.key, now, name) else it })
 }
 
-/** Finished batteries that were told already: the computer repeats itself after every reconnect. */
+/** Finished batteries, or steps, that were told already: the computer repeats itself after every reconnect. */
 class Told(private val load: () -> String, private val save: (String) -> Unit) {
-    /** From lines "<id> <text>" the texts that are news. */
-    @Synchronized fun news(lines: List<String>): List<String> {
+    /** From lines "<id> <text>" those that are news, as id and text. */
+    @Synchronized fun news(lines: List<String>): List<Pair<String, String>> {
         val old = load().split(' ').filter { it.isNotEmpty() }
         val new = lines.filter { ' ' in it && it.substringBefore(' ') !in old }
         if (new.isNotEmpty()) save((old + new.map { it.substringBefore(' ') }).takeLast(100).joinToString(" "))
-        return new.map { it.substringAfter(' ') }
+        return new.map { it.substringBefore(' ') to it.substringAfter(' ') }
     }
 }

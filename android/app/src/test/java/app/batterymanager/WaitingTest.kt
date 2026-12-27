@@ -41,12 +41,18 @@ class WaitingTest {
         assertEquals(1, c.all().size)
     }
 
+    @Test fun titlesOfSteps() {
+        assertEquals("Battery 15 in slot 1" to "Is charged, now it is being discharged", Notices.parts("Battery 15 in slot 1 is charged, now it is being discharged"))
+        assertEquals("The battery in slot A" to "Had 12 mAh left, now it is being charged", Notices.parts("The battery in slot A had 12 mAh left, now it is being charged"))
+        assertEquals("In the charger" to "something from a later version", Notices.parts("something from a later version"))
+    }
+
     @Test fun finishedBatteriesAreToldOnce() {
         var store = ""
         val t = Told({ store }, { store = it })
-        assertEquals(listOf("Battery 4 is ready"), t.news(listOf("a1 Battery 4 is ready")))
-        assertEquals(listOf("Battery 5 is ready"), t.news(listOf("a1 Battery 4 is ready", "b2 Battery 5 is ready")))
-        assertEquals(emptyList<String>(), t.news(listOf("b2 Battery 5 is ready", "", "x")))
+        assertEquals(listOf("a1" to "Battery 4 is ready"), t.news(listOf("a1 Battery 4 is ready")))
+        assertEquals(listOf("b2" to "Battery 5 is ready"), t.news(listOf("a1 Battery 4 is ready", "b2 Battery 5 is ready")))
+        assertEquals(emptyList<Pair<String, String>>(), t.news(listOf("b2 Battery 5 is ready", "", "x")))
     }
 
     /** Not a test: a pretend phone for tools/pretend.sh, with PHONE_AT=<address> and PHONE_CODE=<what the QR codes say, with spaces between>. */
