@@ -53,6 +53,8 @@ pub struct State {
     pub firmware: (u8, u8),
     pub chemistry: &'static str,
     pub hot: bool,
+    /// One number for the whole charger, not in degrees: probably the raw value of its sensor. It seems that higher is warmer.
+    pub temperature: Option<i64>,
     pub slots: Vec<Slot>,
     /// The packet itself, to pass it on.
     pub raw: Vec<u8>,
@@ -91,7 +93,10 @@ pub fn parse(p: &[u8]) -> Option<State> {
             })
         })
         .collect::<Option<Vec<_>>>()?;
-    Some(State { firmware: (p[7], p[8]), chemistry: if p[9] == 1 { "NiZn" } else { "NiMH" }, hot: p[10] != 0, slots, raw: p.to_vec() })
+    // high byte first, unlike the slots. Before it the same at the start, after it a counter
+    let temperature = Some(i64::from(u16::from_be_bytes([p[13], p[14]]))).filter(|t| *t > 0);
+    let chemistry = if p[9] == 1 { "NiZn" } else { "NiMH" };
+    Some(State { firmware: (p[7], p[8]), chemistry, hot: p[10] != 0, temperature, slots, raw: p.to_vec() })
 }
 
 /// The settings the manual recommends, in mA: ADJ-CHA for charging (half the capacity, or the next lower step) and ADJ-DIS

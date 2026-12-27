@@ -661,7 +661,7 @@ impl App {
                 }
             });
         });
-        self.sort_by("batteries", order, title);
+        self.sort_by("batteries", order, None, title);
         self.keep_widths(ui, "batteries", own);
         if let Some(id) = charger {
             self.go(Page::Charger);
@@ -898,7 +898,8 @@ impl App {
         }
         let id = if who { "charges" } else { "charges of one" };
         // the newest first, until somebody wants something else
-        let order = Some(self.order.get(id).copied().unwrap_or((0, true)));
+        let usual = Some((0, true));
+        let order = self.order.get(id).copied().or(usual);
         let mut all: Vec<&Session> = all.iter().collect();
         sort(&mut all, order, |s, column| match column {
             0 => By::number(s.started),
@@ -967,17 +968,20 @@ impl App {
                 },
             );
         });
-        self.sort_by(id, order, title);
+        self.sort_by(id, order, usual, title);
         self.keep_widths(ui, id, own);
         if let Some(go) = go {
             self.choose(&go);
         }
     }
 
-    /// A click on a column's title: by this column, or the other way round.
-    fn sort_by(&mut self, table: &'static str, order: Option<(usize, bool)>, title: Option<usize>) {
+    /// A click on a column's title: by this column, then the other way round, then as `usual` again.
+    fn sort_by(&mut self, table: &'static str, order: Option<(usize, bool)>, usual: Option<(usize, bool)>, title: Option<usize>) {
         if let Some(i) = title {
-            self.order.insert(table, (i, order == Some((i, false))));
+            match next(order, usual, i) {
+                Some(o) => drop(self.order.insert(table, o)),
+                None => drop(self.order.remove(table)),
+            }
         }
     }
 
@@ -1177,6 +1181,16 @@ impl By {
     fn text(x: &str) -> Option<By> {
         (!x.trim().is_empty()).then(|| By::Text(x.trim().to_lowercase()))
     }
+}
+
+/// The order after a click on the title of column `i`; None: the usual one.
+fn next(order: Option<(usize, bool)>, usual: Option<(usize, bool)>, i: usize) -> Option<(usize, bool)> {
+    let new = match order {
+        Some((c, false)) if c == i => (i, true),
+        Some((c, true)) if c == i && order != usual => return None,
+        _ => (i, false),
+    };
+    (Some(new) != usual).then_some(new)
 }
 
 /// By a column, `true`: the largest first. What has no value there is always at the end, equal ones stay as they were.
@@ -1392,7 +1406,7 @@ fn small_tag(ui: &mut Ui, text: &str) {
 
 #[cfg(test)]
 mod tests {
-    use super::{By, Col, share, sort};
+    use super::{By, Col, next, share, sort};
     use std::collections::HashMap;
 
     #[test]
@@ -1410,6 +1424,26 @@ mod tests {
         // by hand: exactly this, but still to be found
         let own = HashMap::from([("Battery".to_string(), 120.0), ("Used in".to_string(), -5.0)]);
         assert_eq!(share(&columns, &own, 500.0), [50.0, 120.0, 30.0, 300.0]);
+    }
+
+    #[test]
+    fn a_third_click_goes_back() {
+        let clicks = |usual, columns: &[usize]| {
+            let mut own = None;
+            columns
+                .iter()
+                .map(|&i| {
+                    own = next(own.or(usual), usual, i);
+                    own
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(clicks(None, &[2, 2, 2, 2]), [Some((2, false)), Some((2, true)), None, Some((2, false))]);
+        assert_eq!(clicks(None, &[2, 2, 4]), [Some((2, false)), Some((2, true)), Some((4, false))]);
+        // the history: the newest first
+        let newest = Some((0, true));
+        assert_eq!(clicks(newest, &[5, 5, 5]), [Some((5, false)), Some((5, true)), None]);
+        assert_eq!(clicks(newest, &[0, 0, 0]), [Some((0, false)), None, Some((0, false))]);
     }
 
     #[test]

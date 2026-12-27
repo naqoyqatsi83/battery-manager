@@ -85,7 +85,8 @@ Tests: `cargo test`. `tools/pretend.sh` lets the app's code talk to the computer
 ## Thanks
 
 The packet layout was first documented by [Markus Fritze](https://sarnau.info/charge-master-2016-serial-protocol/). New here: the
-fourth byte of a slot is the battery symbol on the charger's display. The checksum at the end of a packet is still unknown.
+fourth byte of a slot is the battery symbol on the charger's display. The header has the charger's temperature (bytes 13 and 14,
+high byte first), in a unit that is still unknown. The checksum at the end of a packet is still unknown.
 
 The app reads codes with [zxing-cpp](https://github.com/zxing-cpp/zxing-cpp).
 

@@ -15,10 +15,13 @@ What is new for the people who use it. The files are on the
 - **Phone, several computers:** it stays connected with every paired computer, and each one can be removed (#8)
 - **Phone, every finished battery:** if wanted, it tells about each one, also with a sound (#11)
 - **Phone, a light** for scanning in the dark (#1)
-- **Lists:** the notes have a column, and a click on a column's title sorts. They use the whole width of the window, and
-  the borders between the titles can be moved with the mouse (#21)
+- **Lists:** the notes have a column. A click on a column's title sorts, a second one the other way round, a third one
+  brings back the usual order (#28). They use the whole width of the window, and the borders between the titles can be
+  moved with the mouse (#21)
 - **Batteries, in the charger:** the list shows which ones are in it, in which slot, and what they do (#22)
 - **Batteries, filters:** by size, vendor, type and place, or only the ones in a charger (#24)
+- **Temperature:** the charger's own number for it is recorded with every charge. It isn't shown yet: first it has to be
+  found out what it means in degrees (#29)
 - **Curves:** the highest and the lowest value are always marked (#27)
 - **Capacity on the label:** the charger's page and the phone show it, and what the battery held before (#23)
 - **Dates** in the format you like

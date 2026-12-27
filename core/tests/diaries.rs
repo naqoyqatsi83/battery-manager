@@ -425,6 +425,39 @@ fn what_is_in_the_charger_of_another_computer() {
 }
 
 #[test]
+fn the_temperature_comes_along() {
+    let mut t = Two::new("temperature");
+    for i in 0..20u16 {
+        let mut p = packet(&[cycle(i)]);
+        // the second system's cable, or another charger, may not know it
+        p[13..15].copy_from_slice(&(if i < 10 { 500 + i } else { 0 }).to_be_bytes());
+        t.all[0].packet(100_000.0 + f64::from(i) * 60.0, &parse(&p).unwrap()).unwrap();
+    }
+    say(&mut t.all[0], 101_300.0, &[]);
+    t.exchange();
+    let of = |s: &Store| {
+        let id = s.sessions(None).unwrap()[0].id.clone();
+        s.samples(&id).unwrap().iter().map(|x| x.temperature).collect::<Vec<_>>()
+    };
+    let want: Vec<_> = (0..20).map(|i| (i < 10).then_some(500 + i)).collect();
+    assert_eq!((of(&t.all[0]), of(&t.all[1])), (want.clone(), want));
+}
+
+#[test]
+fn a_diary_from_a_version_without_temperature() {
+    let mut t = Two::new("no-temperature");
+    let from = "0123456789abcdef";
+    let lines = [
+        r#"{"v":1,"id":"aa","from":1000.0,"samples":[[0.0,1.3,0.5,0.0,0.0,"Charging"],[60.0,1.4,0.5,8.0,0.0,"Charging"]]}"#,
+        r#"{"v":1,"id":"aa","session":{"slot":"1","started":1000.0,"seen":1060.0,"ended":1060.0,"chemistry":"NiMH","program":"Charge","mode":"Charging","minutes":1,"charged":8.0,"discharged":0.0,"capacity":null,"error":false}}"#,
+    ];
+    fs::write(t.f.0.join(format!("diary-{from}-0001.jsonl")), lines.join("\n") + "\n").unwrap();
+    t.exchange();
+    let x = t.all[0].samples("aa").unwrap();
+    assert_eq!((x.len(), x[1].charged, x[1].temperature), (2, 8.0, None));
+}
+
+#[test]
 fn folder_or_right_time_come_later() {
     let mut t = Two::new("later");
     t.hear(0, 0, 40, cycle);

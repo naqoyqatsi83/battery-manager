@@ -477,7 +477,7 @@ mod tests {
     fn a_long_curve_keeps_its_peaks() {
         let sample = |i: usize| {
             let v = [1.3, 1.9, 0.8][usize::from(i == 4321) + 2 * usize::from(i == 7777)];
-            Sample { t: i as f64 * 10.0, v, a: 0.5, charged: i as f64, discharged: 0.0, mode: "Charging".into() }
+            Sample { t: i as f64 * 10.0, v, a: 0.5, charged: i as f64, discharged: 0.0, mode: "Charging".into(), temperature: None }
         };
         let all: Vec<Sample> = (0..9000).map(sample).collect();
         let s = Session {
