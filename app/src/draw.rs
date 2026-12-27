@@ -201,7 +201,14 @@ pub struct Curves {
 impl Curves {
     pub fn new(s: &Session, all: &[Sample]) -> Curves {
         let step = (all.len() / 1500).max(1);
-        let some: Vec<&Sample> = all.iter().enumerate().filter(|(i, _)| i % step == 0 || i + 1 == all.len()).map(|(_, x)| x).collect();
+        // the highest and lowest points are marked with their values, so they must not be left out
+        let ends: Vec<usize> = [|x: &Sample| x.v, |x: &Sample| x.a, |x: &Sample| x.charged, |x: &Sample| x.discharged]
+            .iter()
+            .flat_map(|f| ends(all.iter().map(f)))
+            .flatten()
+            .collect();
+        let some: Vec<&Sample> =
+            all.iter().enumerate().filter(|(i, _)| i % step == 0 || i + 1 == all.len() || ends.contains(i)).map(|(_, x)| x).collect();
         let line = |f: fn(&Sample) -> f64| some.iter().map(|x| [(x.t - s.started) / 3600.0, f(x)]).collect::<Vec<_>>();
         Curves {
             session: s.id.clone(),
@@ -237,11 +244,20 @@ impl Curves {
                     ui.label(RichText::new(*name).color(*color));
                 }
             });
-            let shown = plot(ui, (title, &self.session), *unit != "V", hours).show(ui, |p| {
+            let from_zero = *unit != "V";
+            let all = || lines.iter().flat_map(|l| l.1.iter().map(|p| p[1]));
+            let (low, high) = (all().fold(f64::MAX, f64::min), all().fold(f64::MIN, f64::max));
+            let mut empty = plot(ui, (title, &self.session), from_zero, hours).include_y(room(low, high, from_zero));
+            if !from_zero {
+                empty = empty.include_y(room(high, low, false));
+            }
+            let shown = empty.show(ui, |p| {
                 for (name, points, color) in lines {
                     p.line(Line::new(*name, PlotPoints::from((*points).clone())).color(*color).width(2.0));
                 }
             });
+            let points: Vec<_> = lines.iter().map(|(_, points, color)| (points.as_slice(), *color)).collect();
+            marks(ui, &shown.transform, &points, *digits);
             if let Some(at) = shown.response.hover_pos() {
                 hovered.set(Some(shown.transform.value_from_position(at).x));
             }
@@ -266,6 +282,64 @@ impl Curves {
                 None => d.remove::<f64>(id),
             });
             ui.ctx().request_repaint();
+        }
+    }
+}
+
+/// Where the first of the lowest and of the highest values is.
+fn ends(values: impl Iterator<Item = f64>) -> Option<[usize; 2]> {
+    let mut found: Option<[(usize, f64); 2]> = None;
+    for (i, v) in values.enumerate() {
+        let [low, high] = found.get_or_insert([(i, v); 2]);
+        if v < low.1 {
+            *low = (i, v);
+        }
+        if v > high.1 {
+            *high = (i, v);
+        }
+    }
+    found.map(|f| f.map(|x| x.0))
+}
+
+/// How far a plot has to reach so that there is room for the mark behind `to`, seen from the other end.
+fn room(from: f64, to: f64, from_zero: bool) -> f64 {
+    to + (to - if from_zero { 0.0 } else { from }) * 0.2
+}
+
+/// The points to mark, with their texts; `true`: the highest. Nothing for zero, and only one when all are the same.
+fn extremes(points: &[[f64; 2]], digits: usize) -> Vec<([f64; 2], String, bool)> {
+    let Some([low, high]) = ends(points.iter().map(|p| p[1])) else { return Vec::new() };
+    let one = |i: usize, top| (points[i], format!("{:.digits$}", points[i][1]), top);
+    let mut all = vec![one(high, true), one(low, false)];
+    all.dedup_by(|a, b| a.1 == b.1);
+    all.retain(|x| x.1.bytes().any(|c| (b'1'..=b'9').contains(&c)));
+    all
+}
+
+/// Always to be seen: the highest and the lowest point of every line, with their values.
+fn marks(ui: &Ui, t: &egui_plot::PlotTransform, lines: &[(&[[f64; 2]], Color32)], digits: usize) {
+    let area = *t.frame();
+    let p = ui.painter().with_clip_rect(area);
+    let mut taken: Vec<Rect> = Vec::new();
+    for (points, color) in lines {
+        for (point, text, top) in extremes(points, digits) {
+            let at = t.position_from_point(&point.into());
+            let text = p.layout_no_wrap(text, FontId::proportional(12.5), Color32::from_rgb(14, 15, 18));
+            let size = text.size() + vec2(8.0, 2.0);
+            // above the highest, below the lowest, or wherever it hides no other one
+            let (x, y) = (size.x / 2.0 + 8.0, size.y / 2.0 + 7.0);
+            let up = if top { -y } else { y };
+            let place = |by: Vec2| {
+                let r = Rect::from_center_size(at + by, size);
+                r.translate(vec2((area.left() - r.left()).max(0.0) - (r.right() - area.right()).max(0.0), 0.0))
+            };
+            let places = [vec2(0.0, up), vec2(-x, 0.0), vec2(x, 0.0), vec2(0.0, -up)].map(place);
+            let free = |r: &&Rect| area.contains_rect(**r) && !r.contains(at) && !taken.iter().any(|t| t.intersects(**r));
+            let r = *places.iter().find(free).unwrap_or(&places[0]);
+            taken.push(r);
+            p.circle(at, 4.0, ui.visuals().faint_bg_color, Stroke::new(2.0, *color));
+            p.rect_filled(r, 3, *color);
+            p.galley(r.min + vec2(4.0, 1.0), text, Color32::BLACK);
         }
     }
 }
@@ -339,11 +413,13 @@ pub fn life(ui: &mut Ui, id: &str, measured: &[(f64, f64)], rated: f64, dates: D
     let day = move |x: f64| dates.day(x * 86400.0);
     let grid = ui.visuals().text_color().gamma_multiply(0.35);
     let all = points.clone();
-    let shown = plot(ui, ("life", id), true, day).include_y(rated * 1.08).show(ui, |p| {
+    let high = all.iter().map(|p| p[1]).fold(0.0, f64::max);
+    let shown = plot(ui, ("life", id), true, day).include_y(rated * 1.08).include_y(room(0.0, high, true)).show(ui, |p| {
         p.hline(egui_plot::HLine::new("on the label", rated).color(grid).style(egui_plot::LineStyle::dashed_dense()));
         p.line(Line::new("", PlotPoints::from(points.clone())).color(GREEN).width(2.0));
         p.points(Points::new("", PlotPoints::from(points)).color(GREEN).radius(4.0));
     });
+    marks(ui, &shown.transform, &[(&all, GREEN)], 0);
     if let Some(i) = shown.response.hover_pos().and_then(|at| nearest(&all, shown.transform.value_from_position(at).x)) {
         let text = format!("{:.0} mAh, {:.0} %", all[i][1], (all[i][1] / rated * 100.0).floor());
         probe(ui, &shown.transform, &[(all[i], text, GREEN)], &day(all[i][0]));
@@ -368,7 +444,8 @@ pub fn qr(ui: &mut Ui, text: &str, size: f32) {
 
 #[cfg(test)]
 mod tests {
-    use super::{Dates, nearest};
+    use super::{Curves, Dates, extremes, nearest};
+    use battery_core::store::{Sample, Session};
     use chrono::TimeZone;
 
     #[test]
@@ -380,6 +457,49 @@ mod tests {
         );
         assert!(Dates::ALL.iter().all(|d| Dates::named(d.name()) == *d));
         assert_eq!((Dates::named(""), Dates::Iso.day(t)), (Dates::Words, "2024-02-05".into()));
+    }
+
+    #[test]
+    fn highest_and_lowest() {
+        let texts = |all: &[f64], digits| {
+            let points: Vec<[f64; 2]> = all.iter().enumerate().map(|(i, v)| [i as f64, *v]).collect();
+            extremes(&points, digits).into_iter().map(|(p, t, top)| (p[0] as i32, t, top)).collect::<Vec<_>>()
+        };
+        // the first one, when there are several
+        assert_eq!(texts(&[1.2, 1.45, 1.45, 1.1, 1.1], 2), [(1, "1.45".into(), true), (3, "1.10".into(), false)]);
+        // a zero says nothing, and the same number isn't said twice
+        assert_eq!(texts(&[0.0, 700.0, 0.2], 0), [(1, "700".into(), true)]);
+        assert_eq!(texts(&[0.241, 0.243], 2), [(1, "0.24".into(), true)]);
+        assert!(texts(&[0.0, 0.0], 0).is_empty() && texts(&[], 0).is_empty());
+    }
+
+    #[test]
+    fn a_long_curve_keeps_its_peaks() {
+        let sample = |i: usize| {
+            let v = [1.3, 1.9, 0.8][usize::from(i == 4321) + 2 * usize::from(i == 7777)];
+            Sample { t: i as f64 * 10.0, v, a: 0.5, charged: i as f64, discharged: 0.0, mode: "Charging".into() }
+        };
+        let all: Vec<Sample> = (0..9000).map(sample).collect();
+        let s = Session {
+            id: "x".into(),
+            device: String::new(),
+            slot: "1".into(),
+            battery: None,
+            started: 0.0,
+            seen: 0.0,
+            ended: None,
+            chemistry: "NiMH".into(),
+            program: None,
+            mode: "Charging".into(),
+            minutes: 0,
+            charged: 0.0,
+            discharged: 0.0,
+            capacity: None,
+            error: false,
+        };
+        let c = Curves::new(&s, &all);
+        assert!(c.volts.len() < 1600);
+        assert_eq!(extremes(&c.volts, 1).into_iter().map(|x| x.1).collect::<Vec<_>>(), ["1.9", "0.8"]);
     }
 
     #[test]

@@ -19,6 +19,7 @@ What is new for the people who use it. The files are on the
   the borders between the titles can be moved with the mouse (#21)
 - **Batteries, in the charger:** the list shows which ones are in it, in which slot, and what they do (#22)
 - **Batteries, filters:** by size, vendor, type and place, or only the ones in a charger (#24)
+- **Curves:** the highest and the lowest value are always marked (#27)
 - **Capacity on the label:** the charger's page and the phone show it, and what the battery held before (#23)
 - **Dates** in the format you like
 - **Back and forward** with the buttons of the mouse, or Alt with the arrows
