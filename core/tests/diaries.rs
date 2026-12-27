@@ -338,6 +338,10 @@ fn a_charge_goes_on_in_the_other_system() {
         t.exchange();
         t.hear(1, on, back, cycle);
         assert_eq!(t.all[1].open_sessions()["1"].battery.as_ref(), Some(&b), "{off} {on}");
+        // the phone knows the charge by the same name, so it isn't told twice
+        let first = t.all[0].open_sessions()["1"].id.clone();
+        let named: Vec<_> = [t.all[1].steps().unwrap(), t.all[1].finished().unwrap()].concat();
+        assert!(named.iter().all(|x| x.0.split(':').next() == Some(&*first)), "{named:?}");
         t.exchange();
         t.hear(0, back + 3, 500.max(back + 10), cycle);
         say(&mut t.all[0], 200_000.0, &[]);

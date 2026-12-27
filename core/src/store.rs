@@ -1114,19 +1114,53 @@ impl Store {
         }
         let batteries = self.batteries()?;
         let one = |s: &&Session| {
-            let name = batteries
-                .iter()
-                .find(|b| Some(&b.id) == s.battery.as_ref())
-                .map_or(format!("The battery in slot {}", s.slot), |b| format!("Battery {} in slot {}", b.no, s.slot));
             let what = match (&*s.mode, s.capacity, s.program.as_deref()) {
                 ("Error", _, _) => "was refused".into(),
                 (_, Some(c), _) => format!("holds {c:.0} mAh"),
                 (_, _, Some("Discharge")) => "is empty".into(),
                 _ => "is ready".into(),
             };
-            (s.id.clone(), format!("{name} {what}"))
+            Ok((self.root(&s.id)?, format!("{} {what}", called(&batteries, s).0)))
         };
-        Ok(done.iter().map(one).collect())
+        done.iter().map(one).collect()
+    }
+
+    /// The batteries whose program has got to its next step but isn't finished: "<charge>:<step>", and what to say.
+    pub fn steps(&self) -> Result<Vec<(String, String)>> {
+        // the capacity is part of the step: ALIVE can discharge more than once
+        let step = |s: &Session, rated: Option<i64>| {
+            let round = s.capacity.unwrap_or(0.0).round();
+            match (&*s.mode, s.program.as_deref()?, s.capacity) {
+                ("Discharging", "Cycle" | "Alive", _) => {
+                    Some((format!("out{round}"), "is charged, now it is being discharged".to_string()))
+                }
+                ("Charging", "Cycle" | "Alive", Some(c)) => {
+                    let of = rated.map(|r| format!(" of {r}")).unwrap_or_default();
+                    Some((format!("in{round}"), format!("holds {c:.0}{of} mAh, now it is being charged again")))
+                }
+                ("Charging", "Check", _) if s.discharged > 0.0 => {
+                    Some(("in".into(), format!("had {:.0} mAh left, now it is being charged", s.discharged)))
+                }
+                _ => None,
+            }
+        };
+        if self.open.values().all(|s| step(s, None).is_none()) {
+            return Ok(Vec::new());
+        }
+        let batteries = self.batteries()?;
+        let mut all = Vec::new();
+        for s in self.open.values() {
+            let (name, rated) = called(&batteries, s);
+            if let Some((key, text)) = step(s, rated) {
+                all.push((format!("{}:{key}", self.root(&s.id)?), format!("{name} {text}")));
+            }
+        }
+        Ok(all)
+    }
+
+    /// The charge that this session belongs to: the same for both systems of a computer that was restarted.
+    fn root(&self, id: &str) -> Result<String> {
+        Ok(self.parts(id)?.pop().map_or(id.into(), |p| p.0))
     }
 
     pub fn dismiss_scan(&self, id: i64) -> Result<()> {
@@ -1285,6 +1319,14 @@ fn same(t: f64, s: &Slot, cur: &Session) -> bool {
         _ => true,
     };
     fits && s.minutes as f64 <= expected + slack
+}
+
+/// How a message calls the battery of this session, and the capacity on its label.
+fn called(batteries: &[Battery], s: &Session) -> (String, Option<i64>) {
+    match batteries.iter().find(|b| Some(&b.id) == s.battery.as_ref()) {
+        Some(b) => (format!("Battery {} in slot {}", b.no, s.slot), Some(b.model.rated)),
+        None => (format!("The battery in slot {}", s.slot), None),
+    }
 }
 
 /// What is wrong with this battery in this slot.

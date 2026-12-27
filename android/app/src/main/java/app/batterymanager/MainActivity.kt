@@ -55,6 +55,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var hint: TextView
     private lateinit var background: CheckBox
     private lateinit var each: CheckBox
+    private lateinit var steps: CheckBox
     private lateinit var sound: CheckBox
     private lateinit var light: Button
     private var lit = false
@@ -89,6 +90,7 @@ class MainActivity : ComponentActivity() {
         fun choice(name: String, action: (Boolean) -> Unit) = CheckBox(this).apply { text = name; textSize = 16f; setOnClickListener { action(isChecked) } }.also(choices::addView)
         background = choice("Tell me what happens in the charger") { link.background = it; if (it) allowNotices(); Listener.follow(this); show() }
         each = choice("About every finished battery") { link.each = it }
+        steps = choice("About every step of a program, too") { link.steps = it; show() }
         sound = choice("With sound when finished") { link.sound = it }
         box.addView(choices, LinearLayout.LayoutParams(-2, -2).apply { topMargin = space; bottomMargin = space })
 
@@ -189,7 +191,11 @@ class MainActivity : ComponentActivity() {
         background.visibility = charger.visibility
         background.isChecked = link.background
         each.visibility = if (paired && link.background) View.VISIBLE else View.GONE
-        each.isChecked = link.each
+        // finished is the last step
+        each.isChecked = link.each || link.steps
+        each.isEnabled = !link.steps
+        steps.visibility = each.visibility
+        steps.isChecked = link.steps
         sound.visibility = each.visibility
         sound.isChecked = link.sound
         val n = link.notes.waiting()

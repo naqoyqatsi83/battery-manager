@@ -30,6 +30,7 @@ class Link private constructor(private val app: Context) : Waiting.Events {
     private val users = HashSet<Any>()
     val notes = Notes({ prefs.getString("notes", "")!! }, { prefs.edit().putString("notes", it).commit() })
     private val told = Told({ prefs.getString("told", "")!! }, { prefs.edit().putString("told", it).commit() })
+    private val stepped = Told({ prefs.getString("stepped", "")!! }, { prefs.edit().putString("stepped", it).commit() })
     val watchers = HashSet<() -> Unit>()
     val chargers = Chargers({ prefs.getString("charger", "")!! }, { prefs.edit().putString("charger", it).apply() })
     /** Told when there is news from the charger. Not `watchers`: that is every two seconds. */
@@ -78,6 +79,11 @@ class Link private constructor(private val app: Context) : Waiting.Events {
     var each: Boolean
         get() = prefs.getBoolean("each", false)
         set(on) = prefs.edit().putBoolean("each", on).apply()
+
+    /** Also about what happens in between: charged, discharged. Then about every finished battery, too: that is the last step. */
+    var steps: Boolean
+        get() = prefs.getBoolean("steps", false)
+        set(on) = prefs.edit().putBoolean("steps", on).apply()
 
     var sound: Boolean
         get() = prefs.getBoolean("sound", false)
@@ -152,9 +158,10 @@ class Link private constructor(private val app: Context) : Waiting.Events {
             "charger" -> { chargers.got(id, rest, System.currentTimeMillis()); main.post { viewer?.invoke() } }
             "ask" -> { asking.add(id); Notices.ask(app, id, rest.substringBefore(' '), rest.substringAfter(' ', "").split(' ').filter { it.isNotEmpty() }) }
             "clear" -> { asking.remove(id); if (asking.isEmpty()) Notices.clear(app) }
-            "ready" -> Notices.ready(app, id, rest.substringBefore(' '), rest.substringAfter(' ', ""), show = !each || id !in telling, sound)
+            "ready" -> Notices.ready(app, id, rest.substringBefore(' '), rest.substringAfter(' ', ""), show = !(each || steps) || id !in telling, sound)
             // remembered in any case: what is old when this is switched on is no news
-            "done" -> { telling.add(id); told.news(rest.lines()).let { if (each && it.isNotEmpty()) Notices.done(app, it, sound) } }
+            "done" -> { telling.add(id); told.news(rest.lines()).let { if ((each || steps) && it.isNotEmpty()) Notices.done(app, it, sound) } }
+            "step" -> stepped.news(rest.lines()).let { if (steps) Notices.step(app, it) }
             // with several computers a scan is for the one that asks
             "notes" -> return if (id !in asking && asking.isNotEmpty()) "notes" else notes.command(text)
             else -> return notes.command(text).also { if (word == "got") changed() }

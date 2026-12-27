@@ -12,6 +12,7 @@ object Notices {
     const val LISTENING = 1
     private const val ASK = 2
     private const val READY = 3
+    private const val STEP = 4
 
     private fun manager(c: Context) = c.getSystemService(NotificationManager::class.java).apply {
         createNotificationChannels(listOf(
@@ -20,6 +21,7 @@ object Notices {
             NotificationChannel("ready", "Batteries are finished", NotificationManager.IMPORTANCE_LOW),
             // Android never lets an app make a channel louder, so this is another one
             NotificationChannel("ready-sound", "Batteries are finished, with sound", NotificationManager.IMPORTANCE_DEFAULT),
+            NotificationChannel("step", "Steps of a program", NotificationManager.IMPORTANCE_LOW),
             NotificationChannel("listening", "Connection to the computer", NotificationManager.IMPORTANCE_MIN).apply { setShowBadge(false) },
         ))
     }
@@ -59,9 +61,22 @@ object Notices {
     }
 
     /** One or more batteries that have finished at about the same time. Earlier ones stay until they are wiped away. */
-    fun done(c: Context, texts: List<String>, sound: Boolean) {
+    fun done(c: Context, news: List<Pair<String, String>>, sound: Boolean) {
+        val texts = news.map { it.second }
+        // the steps before are over
+        news.forEach { manager(c).cancel(it.first, STEP) }
         val title = if (texts.size == 1) "A battery is finished" else "${texts.size} batteries are finished"
         manager(c).notify("${System.currentTimeMillis()}", READY, build(c, channel(sound), title, texts.joinToString("\n"), false).build())
+    }
+
+    /** From "<charge>:<step>" and the text. One for every battery: its next step replaces the last one. Never with a sound. */
+    fun step(c: Context, news: List<Pair<String, String>>) =
+        news.forEach { (key, text) -> parts(text).let { (title, what) -> manager(c).notify(key.substringBefore(':'), STEP, build(c, "step", title, what, false).build()) } }
+
+    /** "Battery 15 in slot 1" and "Is charged, ...". */
+    fun parts(text: String): Pair<String, String> {
+        val title = Regex("^(Battery \\d+|The battery) in slot \\w+").find(text)?.value ?: return "In the charger" to text
+        return title to text.removePrefix(title).trim().replaceFirstChar { it.uppercase() }
     }
 
     private fun channel(sound: Boolean) = if (sound) "ready-sound" else "ready"
