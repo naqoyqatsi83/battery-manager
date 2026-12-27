@@ -24,7 +24,8 @@ What is new for the people who use it. The files are on the
 - **Batteries, filters:** by size, vendor, type and place, or only the ones in a charger (#24)
 - **Temperature:** the charger's own number for it is recorded with every charge. It isn't shown yet: first it has to be
   found out what it means in degrees (#29)
-- **Curves:** the highest and the lowest value are always marked (#27)
+- **Curves:** the highest and the lowest value are always marked (#27). The current is blue while the battery is charged and
+  orange while it is discharged, like the capacity
 - **Capacity on the label:** the charger's page and the phone show it, and what the battery held before (#23)
 - **Dates** in the format you like
 - **Back and forward** with the buttons of the mouse, or Alt with the arrows
