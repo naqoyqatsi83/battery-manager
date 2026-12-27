@@ -319,6 +319,116 @@ fn sorted_lists_and_dates() {
 }
 
 #[test]
+fn filters_and_what_is_in_the_charger() {
+    let mut w = Window::demo("filters", [1100.0, 780.0], egui::Theme::Dark);
+    w.click("Batteries");
+    let listed = |w: &Window| {
+        let is = |n: &i64| w.h.query_all_by_label(&n.to_string()).next().is_some();
+        (1..=12).filter(is).collect::<Vec<i64>>()
+    };
+    // the filter is above the list, which has the same words
+    let chip = |w: &mut Window, text: &str| {
+        let top = w.h.query_all_by_label(text).min_by(|a, b| a.rect().top().total_cmp(&b.rect().top()));
+        top.expect("a filter").click();
+        w.steps();
+    };
+    assert!(!w.sees("Show all") && w.sees("slot 1, charging") && w.sees("slot 2, discharging") && w.sees("slot A, charging"));
+    chip(&mut w, "AA");
+    assert_eq!(listed(&w), [1, 2, 3, 4, 5, 6, 7]);
+    assert!(w.sees("7 of 12"));
+    chip(&mut w, "9V");
+    assert_eq!(listed(&w), [1, 2, 3, 4, 5, 6, 7, 12]);
+    w.shot("sizes");
+    chip(&mut w, "AA");
+    assert_eq!(listed(&w), [12]);
+    // together with the search
+    w.app().find = "torch".into();
+    w.steps();
+    assert!(w.sees("Nothing found.") && w.sees("Show all"));
+    w.click("Show all");
+    assert_eq!(listed(&w), [5, 6, 7]);
+    w.app().find.clear();
+    w.steps();
+    chip(&mut w, "In a charger");
+    assert_eq!(listed(&w), [1, 3, 6, 12]);
+    // by slot, whatever the numbers are
+    assert_eq!(w.first(&["slot 1, charging", "slot 2, discharging"]), "slot 2, discharging");
+    w.click("In the charger");
+    assert_eq!(w.first(&["slot 1, charging", "slot 2, discharging"]), "slot 1, charging");
+    w.shot("inside");
+    // nobody hears the charger: it doesn't look as if this were now
+    let at = w.app().shared.live().at;
+    w.app().shared.live().at = at.map(|t| t - 600.0);
+    w.h.run_steps(1);
+    let old = w.sees("was in slot 1, ") && !w.sees("slot 1, charging");
+    w.shot("asleep");
+    assert!(old);
+    w.app().shared.live().at = at;
+    w.steps();
+    w.click("slot 2, discharging");
+    let id = w.app().shared.store().open_sessions()["2"].id.clone();
+    assert!(w.app().page == Page::Charger && w.app().battery.is_none() && w.app().chosen == [id]);
+    // what is printed on it, and what it held before
+    assert!(w.sees("label 2600 mAh") && w.sees("held 1756 mAh, "));
+}
+
+#[test]
+fn wider_columns() {
+    let mut w = Window::demo("widths", [1100.0, 780.0], egui::Theme::Dark);
+    w.click("Batteries");
+    let left = |w: &Window, title: &str| w.h.get_by_label(title).rect().left();
+    let before = (left(&w, "Size"), left(&w, "Health"), left(&w, "Note"));
+    let y = w.h.get_by_label("Size").rect().center().y;
+    let mouse = |w: &mut Window, x: f32, pressed: Option<bool>| {
+        let pos = egui::pos2(x, y);
+        w.h.event(egui::Event::PointerMoved(pos));
+        if let Some(pressed) = pressed {
+            w.h.event(egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() });
+        }
+        w.h.run_steps(2);
+    };
+    // the border lies in the middle of the gap before the next title
+    let border = before.0 - 4.0;
+    mouse(&mut w, border, Some(true));
+    mouse(&mut w, border + 50.0, None);
+    mouse(&mut w, border + 80.0, None);
+    assert!(w.app().shared.store().setting("columns").unwrap().is_none(), "not while it is moved");
+    mouse(&mut w, border + 80.0, Some(false));
+    w.steps();
+    assert!((left(&w, "Size") - before.0 - 80.0).abs() < 2.0, "{} {}", before.0, left(&w, "Size"));
+    assert!((left(&w, "Health") - before.1 - 80.0).abs() < 2.0);
+    assert!(w.app().order.is_empty(), "sorted");
+    w.shot("dragged");
+    // kept for the next start
+    let shared = w.app().shared.clone();
+    assert_eq!(App::new(shared).widths, w.app().widths);
+    assert!(w.app().widths["batteries"].contains_key("Battery"));
+    // the title still sorts
+    w.click("Size");
+    assert_eq!(w.app().order["batteries"], (2, false));
+    // back to the automatic widths
+    let pos = egui::pos2(border + 80.0, y);
+    mouse(&mut w, pos.x, None);
+    // all at once: a step of the test is too slow for a double click
+    for pressed in [true, false, true, false] {
+        let event = egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+        w.h.input_mut().events.push(event);
+    }
+    w.steps();
+    assert_eq!((left(&w, "Size"), left(&w, "Health"), left(&w, "Note")), before);
+    assert_eq!(w.app().shared.store().setting("columns").unwrap().as_deref(), Some(r#"{"batteries":{}}"#));
+}
+
+#[test]
+fn a_very_wide_window() {
+    let mut w = Window::demo("wide", [2200.0, 700.0], egui::Theme::Dark);
+    w.click("Batteries");
+    w.shot("batteries");
+    w.click("History");
+    w.shot("history");
+}
+
+#[test]
 fn a_cable_without_driver() {
     let mut w = Window::demo("driver", [1100.0, 780.0], egui::Theme::Dark);
     assert!(!w.sees("Install the driver"));

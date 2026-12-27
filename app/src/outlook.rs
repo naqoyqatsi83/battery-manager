@@ -1,5 +1,5 @@
 //! What the batteries in the charger do and what comes next, in the same words for the window and for the phone.
-use crate::draw::{self, BLUE, GREEN, ORANGE, RED};
+use crate::draw::{self, BLUE, Dates, GREEN, ORANGE, RED};
 use battery_core::charger::{SLOTS, Slot, State, too_fast};
 use battery_core::store::{Battery, Session, warning};
 use eframe::egui::Color32;
@@ -29,7 +29,10 @@ pub fn outlook(s: &Session, b: Option<&Battery>, known: Option<f64>, amps: f64, 
     let at = |mah: f64| (amps > 0.01).then(|| draw::clock(crate::work::now() + (mah / 1000.0 / amps).max(0.0) * 3600.0));
     match &*s.mode {
         "Ready" => match s.capacity {
-            Some(c) => (format!("ready, holds {c:.0} mAh"), GREEN),
+            Some(c) => match b.map(|b| b.model.rated) {
+                Some(r) => (format!("ready, holds {c:.0} of {r} mAh, {}", crate::pages::percent(c / r as f64)), GREEN),
+                None => (format!("ready, holds {c:.0} mAh"), GREEN),
+            },
             None if s.program.as_deref() == Some("Discharge") => (format!("discharged, {:.0} mAh were left in it", s.discharged), ORANGE),
             None => ("ready".into(), GREEN),
         },
@@ -62,6 +65,36 @@ pub fn outlook(s: &Session, b: Option<&Battery>, known: Option<f64>, amps: f64, 
     }
 }
 
+/// A result of CYCLE or ALIVE.
+pub struct Measured {
+    session: String,
+    time: f64,
+    pub mah: f64,
+}
+
+/// The last two results of every battery, the newest first: one of them can be from the charge that is still running.
+pub type Past = HashMap<String, Vec<Measured>>;
+
+/// `sessions`: the newest first.
+pub fn past(sessions: &[Session]) -> Past {
+    let mut all = Past::new();
+    for s in sessions {
+        if let (Some(b), Some(mah)) = (&s.battery, s.capacity) {
+            let one = all.entry(b.clone()).or_default();
+            if one.len() < 2 {
+                one.push(Measured { session: s.id.clone(), time: s.started, mah });
+            }
+        }
+    }
+    all
+}
+
+/// What it held before this charge, and on which day.
+pub fn before(s: &Session, past: &Past, dates: Dates) -> Option<String> {
+    let m = past.get(s.battery.as_ref()?)?.iter().find(|m| m.session != s.id)?;
+    Some(format!("held {:.0} mAh, {}", m.mah, dates.day(m.time)))
+}
+
 /// How full to draw it, its color, which way it moves, and the word for it. The charger's own estimate counts, in its
 /// coarse steps; what went in or out makes the steps between. Without it only that is known, and a battery that was half
 /// full when it was put in looks too empty.
@@ -84,6 +117,8 @@ pub struct Known {
     pub version: u64,
     pub batteries: HashMap<String, Battery>,
     pub capacities: HashMap<String, f64>,
+    pub past: Past,
+    pub dates: Dates,
 }
 
 /// The phone takes no messages longer than 8 KB, and has no room for long texts anyway.
@@ -102,12 +137,17 @@ pub fn for_phone(ago: Option<f64>, state: Option<&State>, open: &BTreeMap<String
         let (measured, symbol) = (b.and_then(|b| known.capacities.get(&b.id).copied()), live.and_then(|l| l.symbol));
         let (level, color, _, word) = look(s, b, measured, symbol);
         let (next, _) = outlook(s, b, measured, live.map_or(0.0, |l| l.amps), symbol);
+        let label = b.map(|b| {
+            let before = before(s, &known.past, known.dates).map(|t| format!("; {t}")).unwrap_or_default();
+            format!("{} mAh on the label{before}", b.model.rated)
+        });
         let warn = b.and_then(|b| warning(name, b, chemistry));
         json!({
             "slot": name,
             "no": b.map(|b| b.no),
             "name": b.map(|b| short(&crate::pages::label(b))),
             "place": b.map(|b| short(&b.place)).filter(|p| !p.is_empty()),
+            "label": label,
             "level": (level * 100.0).round(),
             "color": match color { GREEN => "green", ORANGE => "orange", RED => "red", _ => "blue" },
             "word": if live.is_some_and(Slot::trickle) { "full, being topped up".into() } else { word },
@@ -160,6 +200,12 @@ mod tests {
             version: 1,
             batteries: s.batteries().unwrap().into_iter().map(|b| (b.id.clone(), b)).collect(),
             capacities: HashMap::from([(battery.id.clone(), 250.0)]),
+            past: HashMap::from([(
+                battery.id.clone(),
+                // the first one is from the running charge
+                [(&*first, 200.0), ("old", 700.0)].map(|(s, mah)| Measured { session: s.into(), time: 0.0, mah }).into(),
+            )]),
+            dates: Dates::Iso,
         };
         let v = for_phone(Some(1.2), Some(&now), s.open_sessions(), &known(&s));
         assert_eq!((&v["ago"], &v["fresh"], v["slots"].as_array().unwrap().len()), (&json!(1.0), &json!(true), 6));
@@ -167,7 +213,9 @@ mod tests {
         assert_eq!((&a["slot"], &a["no"], &a["word"], &a["color"]), (&json!("1"), &json!(1), &json!("discharging"), &json!("orange")));
         assert_eq!((&a["mah"], &a["volts"], &a["time"], &a["program"]), (&json!(50.0), &json!("1.25"), &json!("1:00 h"), &json!("Cycle")));
         assert!(a["next"].as_str().unwrap().starts_with("empty about "));
+        assert_eq!(a["label"], json!(format!("950 mAh on the label; held 700 mAh, {}", Dates::Iso.day(0.0))));
         // nobody knows which battery this is
+        assert_eq!(b["label"], Value::Null);
         assert_eq!((&b["no"], &b["mah"], &b["color"]), (&Value::Null, &json!(100.0), &json!("blue")));
         assert_eq!(v["slots"][3], json!({"slot": "4"}));
         // the charger is gone: no voltage any more, the rest stays
@@ -179,7 +227,7 @@ mod tests {
         let ready = open.get_mut("1").unwrap();
         (ready.mode, ready.capacity) = ("Ready".into(), Some(606.0));
         let old = for_phone(Some(500.0), None, &open, &known(&s));
-        assert_eq!((&old["slots"][0]["done"], &old["slots"][0]["next"]), (&json!(true), &json!("ready, holds 606 mAh")));
+        assert_eq!((&old["slots"][0]["done"], &old["slots"][0]["next"]), (&json!(true), &json!("ready, holds 606 of 950 mAh, 63 %")));
         assert_eq!(for_phone(None, None, &BTreeMap::new(), &Known::default())["ago"], Value::Null);
         // all slots with the longest texts still fit into a message
         let all = state(&["1", "2", "3", "4", "A", "B"].map(|n| one(n, "Discharging", 50.0)));

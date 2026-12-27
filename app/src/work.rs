@@ -4,7 +4,8 @@
 //! neither a sleeping network drive nor a phone that is not there can hold up the rest. There is only one per user.
 //! The window works on the same database. What is not in there, the charger's last packet for example, the recorder writes
 //! into `live.json` every second.
-use crate::outlook::{Known, for_phone};
+use crate::draw::Dates;
+use crate::outlook::{Known, for_phone, past};
 use battery_core::charger::{SLOTS, State, parse};
 use battery_core::port::{Cable, Port};
 use battery_core::store::{Result, Store};
@@ -482,9 +483,16 @@ fn in_charger(s: &Shared, known: &mut Known) -> String {
     let ago = at.map(|t| now() - t);
     let store = s.store();
     if known.version != version
-        && let (Ok(b), Ok(capacities)) = (store.batteries(), store.capacities())
+        && let (Ok(b), Ok(sessions), Ok(dates)) = (store.batteries(), store.sessions(None), store.setting("dates"))
     {
-        *known = Known { version, batteries: b.into_iter().map(|b| (b.id.clone(), b)).collect(), capacities };
+        let past = past(&sessions);
+        *known = Known {
+            version,
+            batteries: b.into_iter().map(|b| (b.id.clone(), b)).collect(),
+            capacities: past.iter().map(|(id, all)| (id.clone(), all[0].mah)).collect(),
+            past,
+            dates: Dates::named(&dates.unwrap_or_default()),
+        };
     }
     let state = state.filter(|_| ago.is_some_and(|a| a < 6.0));
     format!("charger {}", for_phone(ago, state.as_ref(), store.open_sessions(), known))

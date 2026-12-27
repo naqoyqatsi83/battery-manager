@@ -61,6 +61,7 @@ class ChargerView(context: Context) : LinearLayout(context) {
         private val battery = Battery()
         private val number = text(20f).apply { typeface = Typeface.DEFAULT_BOLD }
         private val where = text(14f).apply { alpha = DIM }
+        private val label = text(14f).apply { alpha = DIM }
         private val state = text(16f)
         private val next = text(14f)
         private val numbers = text(14f)
@@ -72,7 +73,7 @@ class ChargerView(context: Context) : LinearLayout(context) {
             addView(battery, LayoutParams(px(30), px(72)).apply { marginEnd = px(14) })
             addView(LinearLayout(context).apply {
                 orientation = VERTICAL
-                listOf(number, where, state, next, numbers, warn).forEach { addView(it) }
+                listOf(number, where, label, state, next, numbers, warn).forEach { addView(it) }
             }, LayoutParams(0, -2, 1f))
         }
 
@@ -85,6 +86,7 @@ class ChargerView(context: Context) : LinearLayout(context) {
             alpha = if (live) 1f else .6f
             number.text = s.no?.toString() ?: "Which battery?"
             put(where, listOf("Slot ${s.slot}", s.name, s.place).filter { it.isNotEmpty() }.joinToString())
+            put(label, s.label)
             put(state, "${s.word}, ${s.mah} mAh")
             state.setTextColor(ink(s.color))
             put(next, s.next(live))

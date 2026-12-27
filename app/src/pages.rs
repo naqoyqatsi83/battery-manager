@@ -1,7 +1,7 @@
 //! What is on the pages.
 use crate::draw::{self, BLUE, GREEN, ORANGE, RED, bar, card, dim, duration, health, strong_button};
 use crate::forms::Form;
-use crate::outlook::{hurried, look, outlook};
+use crate::outlook::{before, hurried, look, outlook};
 use crate::{App, Page};
 use battery_core::charger::{SLOTS, Slot, State, settings};
 use battery_core::port::Cable;
@@ -9,11 +9,11 @@ use battery_core::store::{Battery, SIZES, Session, warning};
 use eframe::egui::{self, Align, Color32, Layout, RichText, Sense, Ui, pos2, vec2};
 use egui_extras::{Column, TableBuilder};
 use std::cmp::Ordering;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::mpsc::TryRecvError;
 
 /// Height of a slot's card, inside.
-const CARD: f32 = 158.0;
+const CARD: f32 = 192.0;
 const DRIVER_PAGE: &str = "https://www.silabs.com/software-and-tools/usb-to-uart-bridge-vcp-drivers";
 
 pub fn label(b: &Battery) -> String {
@@ -241,13 +241,16 @@ impl App {
         }
     }
 
+    /// What the charger has said last, and whether that is how it is now.
+    fn heard(&self) -> (Option<State>, bool) {
+        let l = self.shared.live();
+        (l.state.clone(), l.at.is_some_and(|t| crate::work::now() - t < 6.0))
+    }
+
     // ---- charger ----
 
     pub fn charger(&mut self, ui: &mut Ui) {
-        let (state, fresh) = {
-            let l = self.shared.live();
-            (l.state.clone(), l.at.is_some_and(|t| crate::work::now() - t < 6.0))
-        };
+        let (state, fresh) = self.heard();
         let open = self.shared.store().open_sessions().clone();
         // as on the charger: 1 to 4 on top, A and B below, and its display between them
         let gap = 12.0;
@@ -335,7 +338,13 @@ impl App {
                                         small_tag(ui, &b.place);
                                     }
                                 });
-                                ui.add(egui::Label::new(RichText::new(label(b)).small().color(dim(ui))).truncate());
+                                let mut line =
+                                    |text: String| ui.add(egui::Label::new(RichText::new(text).small().color(dim(ui))).truncate());
+                                line(label(b));
+                                line(format!("label {} mAh", b.model.rated));
+                                if let Some(t) = before(cur, &self.data.past, self.data.dates) {
+                                    line(t);
+                                }
                             }
                             None => {
                                 // on its own line: the store must be free again when the button wants to change something
@@ -566,7 +575,10 @@ impl App {
                 self.form = Form::stickers(&self.data, None);
             }
         });
-        let mut seen: Vec<Battery> = self.data.batteries.iter().filter(|b| hit(b, &self.find)).cloned().collect();
+        let places = self.in_chargers();
+        self.filters(ui, &places);
+        let mut seen: Vec<Battery> =
+            self.data.batteries.iter().filter(|b| hit(b, &self.find) && self.filter.fits(b, &places)).cloned().collect();
         if seen.is_empty() {
             let text = if self.data.batteries.is_empty() {
                 "No batteries yet. Add some, or put one into the charger and tell which one it is."
@@ -590,53 +602,157 @@ impl App {
                 0 => By::number(b.no as f64),
                 1 => By::text(&label(b)),
                 2 => By::number(SIZES.iter().position(|s| *s == b.model.size).unwrap_or(SIZES.len()) as f64),
-                3 if b.model.tech == "Li-ion" => None,
-                3 => By::number(self.data.capacities.get(&b.id)? / b.model.rated as f64),
-                4 => By::number(n as f64),
-                5 => By::more_than_0(last),
-                6 => By::text(used_in(b)),
+                3 => places.get(&b.id).map(|p| By::Number(p.order)),
+                4 if b.model.tech == "Li-ion" => None,
+                4 => By::number(self.data.capacities.get(&b.id)? / b.model.rated as f64),
+                5 => By::number(n as f64),
+                6 => By::more_than_0(last),
+                7 => By::text(used_in(b)),
                 _ => By::text(&b.note),
             }
         });
-        let mut go = None;
+        let (mut go, mut charger) = (None, None);
         let mut title = None;
+        let mut own = self.widths.get("batteries").cloned().unwrap_or_default();
+        // one line; cut off, it shows all of it under the mouse
+        let note = |b: &Battery| b.note.split_whitespace().collect::<Vec<_>>().join(" ");
         card(ui).inner_margin(egui::Margin::symmetric(12, 8)).show(ui, |ui| {
-            let columns = [50.0, 165.0, 45.0, 190.0, 75.0, self.data.dates.width(), 115.0];
-            title = table(
-                ui,
-                "batteries",
-                &columns,
-                &["No.", "Battery", "Size", "Health", "Charges", "Last time", "Used in", "Note"],
-                order,
-                seen.len(),
-                |row, i| {
-                    let b = &seen[i];
-                    let (n, last) = charges.get(&*b.id).copied().unwrap_or_default();
-                    let faded = |ui: &Ui, t: String| RichText::new(t).color(if b.retired { dim(ui) } else { ui.visuals().text_color() });
-                    row.col(|ui| drop(ui.label(faded(ui, b.no.to_string()).strong())));
-                    row.col(|ui| drop(ui.add(egui::Label::new(faded(ui, label(b))).truncate())));
-                    row.col(|ui| drop(ui.label(faded(ui, b.model.size.clone()))));
-                    row.col(|ui| self.health(ui, b));
-                    row.col(|ui| drop(ui.label(faded(ui, count(b, n)))));
-                    row.col(|ui| {
-                        drop(ui.label(RichText::new(if last > 0.0 { self.data.dates.when(last) } else { "never".into() }).color(dim(ui))))
-                    });
-                    row.col(|ui| drop(ui.add(egui::Label::new(faded(ui, used_in(b).into())).truncate())));
-                    // one line; cut off, it shows all of it under the mouse
-                    let note = b.note.split_whitespace().collect::<Vec<_>>().join(" ");
-                    row.col(|ui| drop(ui.add(egui::Label::new(RichText::new(note).color(dim(ui))).truncate())));
-                    if row.response().clicked() {
-                        go = Some(b.id.clone());
+            let inside = longest(ui, seen.iter().filter_map(|b| Some(places.get(&b.id)?.text.clone()))).max(100.0);
+            let columns = [
+                Col::fixed("No.", 50.0),
+                Col::text("Battery", 100.0, longest(ui, seen.iter().map(label))),
+                Col::fixed("Size", 45.0),
+                Col::fixed("In the charger", inside),
+                Col::fixed("Health", 190.0),
+                Col::fixed("Charges", 75.0),
+                Col::fixed("Last time", self.data.dates.width()),
+                Col::text("Used in", 70.0, longest(ui, seen.iter().map(|b| used_in(b).to_string()))),
+                Col::fixed("Note", 110.0),
+            ];
+            title = table(ui, "batteries", &columns, &mut own, order, seen.len(), |row, i| {
+                let b = &seen[i];
+                let (n, last) = charges.get(&*b.id).copied().unwrap_or_default();
+                let faded = |ui: &Ui, t: String| RichText::new(t).color(if b.retired { dim(ui) } else { ui.visuals().text_color() });
+                row.col(|ui| drop(ui.label(faded(ui, b.no.to_string()).strong())));
+                row.col(|ui| drop(ui.add(egui::Label::new(faded(ui, label(b))).truncate())));
+                row.col(|ui| drop(ui.label(faded(ui, b.model.size.clone()))));
+                row.col(|ui| {
+                    let Some(p) = places.get(&b.id) else { return };
+                    let text = egui::Label::new(RichText::new(&p.text).color(p.color.unwrap_or(dim(ui)))).truncate();
+                    match &p.session {
+                        Some(id) => {
+                            let r = ui.add(text.sense(Sense::click())).on_hover_cursor(egui::CursorIcon::PointingHand);
+                            if r.on_hover_text("Show it in the charger").clicked() {
+                                charger = Some(id.clone());
+                            }
+                        }
+                        None => drop(ui.add(text).on_hover_text(p.why)),
                     }
-                },
-            );
+                });
+                row.col(|ui| self.health(ui, b));
+                row.col(|ui| drop(ui.label(faded(ui, count(b, n)))));
+                row.col(|ui| {
+                    drop(ui.label(RichText::new(if last > 0.0 { self.data.dates.when(last) } else { "never".into() }).color(dim(ui))))
+                });
+                row.col(|ui| drop(ui.add(egui::Label::new(faded(ui, used_in(b).into())).truncate())));
+                row.col(|ui| drop(ui.add(egui::Label::new(RichText::new(note(b)).color(dim(ui))).truncate())));
+                if row.response().clicked() {
+                    go = Some(b.id.clone());
+                }
+            });
         });
         self.sort_by("batteries", order, title);
-        if go.is_some() {
+        self.keep_widths(ui, "batteries", own);
+        if let Some(id) = charger {
+            self.go(Page::Charger);
+            self.chosen = vec![id];
+        } else if go.is_some() {
             self.battery = go;
             self.chosen.clear();
         }
         ui.label(RichText::new("Health is measured by the charger's programs CYCLE and ALIVE. A + means: used before it was added, so there were more charges. Only those with at least a tenth of the capacity count.").small().color(dim(ui)));
+    }
+
+    /// The batteries that are in a charger, as far as anybody knows.
+    fn in_chargers(&self) -> HashMap<String, Inside> {
+        let (state, fresh) = self.heard();
+        let mut all = HashMap::new();
+        let was = |s: &Session| format!("was in slot {}, {}", s.slot, self.data.dates.when(s.seen));
+        for s in &self.data.elsewhere {
+            if let Some(b) = &s.battery {
+                let why = "In the charger of another computer, or of the other system on this one. This is the last that is known.";
+                all.insert(b.clone(), Inside { text: was(s), color: None, order: 1e3 - s.seen / 1e9, session: None, why });
+            }
+        }
+        for (i, name) in SLOTS.iter().enumerate() {
+            let store = self.shared.store();
+            let Some((s, id)) = store.open_sessions().get(*name).and_then(|s| Some((s, s.battery.as_ref()?))) else { continue };
+            let one = if fresh {
+                let symbol = state.as_ref().and_then(|x| x.slots.get(i)).and_then(|l| l.symbol);
+                let b = self.data.battery(Some(id));
+                let (_, color, _, word) = look(s, b, self.known(b), symbol);
+                Inside { text: format!("slot {name}, {word}"), color: Some(color), order: i as f64, session: Some(s.id.clone()), why: "" }
+            } else {
+                let why = "The charger isn't heard now: it sleeps, or it isn't connected. This is the last that is known.";
+                Inside { text: was(s), color: None, order: 100.0 + i as f64, session: None, why }
+            };
+            all.insert(id.clone(), one);
+        }
+        all
+    }
+
+    /// Below the search: only what there is to choose from.
+    fn filters(&mut self, ui: &mut Ui, places: &HashMap<String, Inside>) {
+        let mut f = std::mem::take(&mut self.filter);
+        let all = &self.data.batteries;
+        let some = |of: fn(&Battery) -> &str| -> Vec<String> {
+            all.iter().map(|b| of(b).trim()).filter(|t| !t.is_empty()).collect::<BTreeSet<_>>().into_iter().map(String::from).collect()
+        };
+        let sizes: Vec<&str> = SIZES.into_iter().filter(|s| all.iter().any(|b| b.model.size == *s)).collect();
+        f.sizes.retain(|s| sizes.contains(&&**s));
+        let lists =
+            [("all vendors", some(|b| &b.model.vendor)), ("all types", some(|b| &b.model.tech)), ("used anywhere", some(|b| &b.place))];
+        ui.horizontal_wrapped(|ui| {
+            if sizes.len() > 1 {
+                for s in sizes {
+                    let on = f.sizes.contains(s);
+                    if ui.add(chip(on, s)).clicked() && !f.sizes.remove(s) {
+                        f.sizes.insert(s.into());
+                    }
+                }
+            }
+            if (f.inside || !places.is_empty()) && ui.add(chip(f.inside, "In a charger")).clicked() {
+                f.inside = !f.inside;
+            }
+            for ((every, values), chosen) in lists.into_iter().zip([&mut f.vendor, &mut f.tech, &mut f.place]) {
+                // changed or deleted in the meantime
+                if chosen.as_ref().is_some_and(|c| !values.contains(c)) {
+                    *chosen = None;
+                }
+                if values.len() < 2 && chosen.is_none() {
+                    continue;
+                }
+                let text = match &*chosen {
+                    Some(c) => RichText::new(tech(c)).color(BLUE).strong(),
+                    None => RichText::new(every),
+                };
+                egui::ComboBox::from_id_salt(every).selected_text(text).show_ui(ui, |ui| {
+                    ui.selectable_value(chosen, None, every);
+                    for v in values {
+                        let name = tech(&v).to_string();
+                        ui.selectable_value(chosen, Some(v), name);
+                    }
+                });
+            }
+            if f.on() {
+                let n = all.iter().filter(|b| f.fits(b, places)).count();
+                ui.label(RichText::new(format!("{n} of {}", all.len())).color(BLUE));
+                if ui.button("Show all").clicked() {
+                    f = Filter::default();
+                }
+            }
+        });
+        self.filter = f;
     }
 
     fn health(&self, ui: &mut Ui, b: &Battery) {
@@ -797,13 +913,29 @@ impl App {
         });
         let mut go = None;
         let mut title = None;
+        let mut own = self.widths.get(id).cloned().unwrap_or_default();
         card(ui).inner_margin(egui::Margin::symmetric(12, 8)).show(ui, |ui| {
-            let first = if who { "Battery" } else { "Slot" };
+            let first = if who {
+                // the number, a gap, and the name
+                let name = |s: &&Session| self.data.battery(s.battery.as_deref()).map(|b| format!("{}   {}", b.no, label(b)));
+                Col::text("Battery", 150.0, longest(ui, all.iter().filter_map(name)) + 10.0)
+            } else {
+                Col::fixed("Slot", 60.0)
+            };
             title = table(
                 ui,
                 id,
-                &[self.data.dates.width() + 20.0, 190.0, 90.0, 95.0, 95.0, 110.0, 80.0],
-                &["When", first, "Program", "In", "Out", "Capacity", "Time", "End"],
+                &[
+                    Col::fixed("When", self.data.dates.width() + 20.0),
+                    first,
+                    Col::fixed("Program", 90.0),
+                    Col::fixed("In", 95.0),
+                    Col::fixed("Out", 95.0),
+                    Col::fixed("Capacity", 110.0),
+                    Col::fixed("Time", 80.0),
+                    Col::fixed("End", 120.0),
+                ],
+                &mut own,
                 order,
                 all.len(),
                 |row, i| {
@@ -836,6 +968,7 @@ impl App {
             );
         });
         self.sort_by(id, order, title);
+        self.keep_widths(ui, id, own);
         if let Some(go) = go {
             self.choose(&go);
         }
@@ -845,6 +978,20 @@ impl App {
     fn sort_by(&mut self, table: &'static str, order: Option<(usize, bool)>, title: Option<usize>) {
         if let Some(i) = title {
             self.order.insert(table, (i, order == Some((i, false))));
+        }
+    }
+
+    fn keep_widths(&mut self, ui: &Ui, table: &'static str, own: HashMap<String, f32>) {
+        if self.widths.get(table).map_or(!own.is_empty(), |old| *old != own) {
+            self.widths.insert(table.into(), own);
+            self.widths_changed = true;
+        }
+        // not at every step of the mouse
+        if self.widths_changed && !ui.input(|i| i.pointer.any_down()) {
+            self.widths_changed = false;
+            let text = serde_json::json!(self.widths).to_string();
+            let done = self.shared.store().set("columns", &text);
+            self.problem = done.err().map(|e| e.to_string()).or(self.problem.take());
         }
     }
 
@@ -1053,51 +1200,154 @@ fn arrow(ui: &mut Ui, down: bool, color: Color32) {
     ui.painter().add(egui::Shape::convex_polygon(points.to_vec(), color, egui::Stroke::NONE));
 }
 
-/// Tells which title was clicked.
+/// What the list says about a battery in a charger.
+struct Inside {
+    text: String,
+    /// None: not how it is now.
+    color: Option<Color32>,
+    order: f64,
+    /// The charge that can be opened.
+    session: Option<String>,
+    why: &'static str,
+}
+
+/// Which batteries the list shows, besides the search. Nothing chosen: all.
+#[derive(Default)]
+pub struct Filter {
+    sizes: BTreeSet<String>,
+    vendor: Option<String>,
+    tech: Option<String>,
+    place: Option<String>,
+    inside: bool,
+}
+
+impl Filter {
+    fn on(&self) -> bool {
+        self.inside || !self.sizes.is_empty() || self.vendor.is_some() || self.tech.is_some() || self.place.is_some()
+    }
+    fn fits(&self, b: &Battery, places: &HashMap<String, Inside>) -> bool {
+        let same = |want: &Option<String>, is: &str| want.as_ref().is_none_or(|w| w == is.trim());
+        (self.sizes.is_empty() || self.sizes.contains(&b.model.size))
+            && same(&self.vendor, &b.model.vendor)
+            && same(&self.tech, &b.model.tech)
+            && same(&self.place, &b.place)
+            && (!self.inside || places.contains_key(&b.id))
+    }
+}
+
+/// A filter to click, that can be seen as one also while it is off.
+fn chip(on: bool, text: &str) -> egui::Button<'_> {
+    egui::Button::selectable(on, text).frame_when_inactive(true)
+}
+
+/// A column of a list: at least `min` wide, and with `need` nothing is cut off.
+struct Col {
+    title: &'static str,
+    min: f32,
+    need: f32,
+}
+
+impl Col {
+    fn fixed(title: &'static str, width: f32) -> Col {
+        Col { title, min: width, need: width }
+    }
+    fn text(title: &'static str, min: f32, need: f32) -> Col {
+        Col { title, min, need: need.max(min) }
+    }
+}
+
+/// How wide the longest of these texts is, with a little air.
+fn longest(ui: &Ui, texts: impl Iterator<Item = String>) -> f32 {
+    let font = egui::TextStyle::Body.resolve(ui.style());
+    texts.map(|t| ui.painter().layout_no_wrap(t, font.clone(), Color32::WHITE).size().x.ceil() + 8.0).fold(0.0, f32::max)
+}
+
+/// The columns share the room: first those that need little, the rest equally. The last one gets what is left.
+fn share(columns: &[Col], own: &HashMap<String, f32>, room: f32) -> Vec<f32> {
+    let last = columns.len() - 1;
+    let mut all: Vec<f32> = columns.iter().map(|c| own.get(c.title).map_or(c.min, |w| w.clamp(NARROW, WIDE))).collect();
+    let mut wait: Vec<usize> = (0..last).filter(|&i| !own.contains_key(columns[i].title) && columns[i].need > all[i]).collect();
+    let mut left = room - all.iter().sum::<f32>();
+    wait.sort_by(|&a, &b| (columns[a].need - all[a]).total_cmp(&(columns[b].need - all[b])));
+    for (n, &i) in wait.iter().enumerate() {
+        let more = (columns[i].need - all[i]).min(left.max(0.0) / (wait.len() - n) as f32);
+        all[i] += more;
+        left -= more;
+    }
+    all[last] += left.max(0.0);
+    all
+}
+
+/// The limits for the mouse.
+const NARROW: f32 = 30.0;
+const WIDE: f32 = 1500.0;
+
+/// Tells which title was clicked. `own`: the widths that were chosen with the mouse.
 fn table(
     ui: &mut Ui,
     id: &str,
-    widths: &[f32],
-    titles: &[&str],
+    columns: &[Col],
+    own: &mut HashMap<String, f32>,
     order: Option<(usize, bool)>,
     n: usize,
     mut row: impl FnMut(&mut egui_extras::TableRow, usize),
 ) -> Option<usize> {
     let mut clicked = None;
-    // a table keeps the width of its last column: a new one when the others have changed
-    let room = widths.iter().sum::<f32>() as i32;
     egui::ScrollArea::horizontal().id_salt((id, "wide")).show(ui, |ui| {
-        let mut t = TableBuilder::new(ui)
-            .id_salt((id, room))
-            .vscroll(false)
-            .sense(Sense::click())
-            .cell_layout(Layout::left_to_right(Align::Center));
-        for w in widths {
+        let margin = ui.visuals().table.cell_margin.sum().x;
+        // the margins at the two ends lie outside
+        let widths = share(columns, own, ui.available_width() - margin * (columns.len() - 1) as f32);
+        let mut t =
+            TableBuilder::new(ui).id_salt(id).vscroll(false).sense(Sense::click()).cell_layout(Layout::left_to_right(Align::Center));
+        for w in &widths {
             t = t.column(Column::exact(*w));
         }
-        t.column(Column::remainder().at_least(110.0))
-            .header(28.0, |mut h| {
-                for (i, title) in titles.iter().enumerate() {
-                    let (_, r) = h.col(|ui| {
-                        ui.spacing_mut().item_spacing.x = 4.0;
-                        let down = order.filter(|o| o.0 == i).map(|o| o.1);
-                        let color = if down.is_some() { ui.visuals().text_color() } else { dim(ui) };
-                        ui.label(RichText::new(*title).small().color(color));
-                        if let Some(down) = down {
-                            arrow(ui, down, color);
-                        }
-                    });
-                    if r.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
-                        clicked = Some(i);
+        let mut heads = Vec::new();
+        t.header(28.0, |mut h| {
+            for (i, c) in columns.iter().enumerate() {
+                let (_, r) = h.col(|ui| {
+                    heads.push(ui.max_rect());
+                    ui.spacing_mut().item_spacing.x = 4.0;
+                    let down = order.filter(|o| o.0 == i).map(|o| o.1);
+                    let color = if down.is_some() { ui.visuals().text_color() } else { dim(ui) };
+                    ui.label(RichText::new(c.title).small().color(color));
+                    if let Some(down) = down {
+                        arrow(ui, down, color);
+                    }
+                });
+                if r.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                    clicked = Some(i);
+                }
+            }
+        })
+        .body(|body| {
+            body.rows(36.0, n, |mut r| {
+                let i = r.index();
+                row(&mut r, i)
+            })
+        });
+        // the borders lie on top of the titles, so that they get the mouse first
+        for (i, head) in heads.iter().enumerate().take(columns.len() - 1) {
+            let x = head.left() + widths[i] + margin / 2.0;
+            let area = egui::Rect::from_x_y_ranges(x - 5.0..=x + 5.0, head.y_range());
+            let r = ui.interact(area, ui.scope_id().with((id, "border", i)), Sense::click_and_drag());
+            let held = r.dragged() || r.hovered();
+            let line = egui::Stroke::new(if held { 2.0 } else { 1.0 }, if held { BLUE } else { dim(ui).gamma_multiply(0.4) });
+            ui.painter().vline(x, head.shrink2(vec2(0.0, 6.0)).y_range(), line);
+            if r.double_clicked() {
+                own.clear();
+            } else if let (true, Some(p)) = (r.dragged(), r.interact_pointer_pos()) {
+                // what is left of it stays where it is, or the border would run away from the mouse
+                for (c, w) in columns.iter().zip(&widths).take(i) {
+                    if c.need > c.min {
+                        own.entry(c.title.into()).or_insert(*w);
                     }
                 }
-            })
-            .body(|body| {
-                body.rows(36.0, n, |mut r| {
-                    let i = r.index();
-                    row(&mut r, i)
-                })
-            });
+                own.insert(columns[i].title.into(), (p.x - head.left() - margin / 2.0).clamp(NARROW, WIDE).round());
+            }
+            r.on_hover_cursor(egui::CursorIcon::ResizeHorizontal)
+                .on_hover_text("Drag it to change the width. A double click brings back the automatic widths.");
+        }
     });
     clicked
 }
@@ -1114,7 +1364,7 @@ pub fn hit(b: &Battery, find: &str) -> bool {
 }
 
 /// Rounded down: 59.9 % is not yet the 60 % where the color changes.
-fn percent(part: f64) -> String {
+pub fn percent(part: f64) -> String {
     format!("{:.0} %", (part * 100.0).floor())
 }
 
@@ -1142,7 +1392,25 @@ fn small_tag(ui: &mut Ui, text: &str) {
 
 #[cfg(test)]
 mod tests {
-    use super::{By, sort};
+    use super::{By, Col, share, sort};
+    use std::collections::HashMap;
+
+    #[test]
+    fn columns_share_the_room() {
+        let columns =
+            [Col::fixed("No.", 50.0), Col::text("Battery", 100.0, 160.0), Col::text("Used in", 70.0, 90.0), Col::fixed("Note", 100.0)];
+        let auto = HashMap::new();
+        // too narrow: the smallest widths, and the list can be scrolled
+        assert_eq!(share(&columns, &auto, 200.0), [50.0, 100.0, 70.0, 100.0]);
+        // nothing is cut off, and the last one gets what is left
+        assert_eq!(share(&columns, &auto, 500.0), [50.0, 160.0, 90.0, 200.0]);
+        assert_eq!(share(&columns, &auto, 350.0), [50.0, 115.0, 85.0, 100.0]);
+        // the whole width is used
+        assert_eq!(share(&columns, &auto, 2000.0), [50.0, 160.0, 90.0, 1700.0]);
+        // by hand: exactly this, but still to be found
+        let own = HashMap::from([("Battery".to_string(), 120.0), ("Used in".to_string(), -5.0)]);
+        assert_eq!(share(&columns, &own, 500.0), [50.0, 120.0, 30.0, 300.0]);
+    }
 
     #[test]
     fn sorting() {

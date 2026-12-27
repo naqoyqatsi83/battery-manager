@@ -8,7 +8,7 @@ import org.junit.Test
 
 class ChargerTest {
     private fun text(mah: Int, ago: String = "1", fresh: Boolean = true) = """{"ago":$ago,"fresh":$fresh,"slots":[
-        {"slot":"1","no":15,"name":"Acme Ready","place":null,"level":62,"color":"orange","word":"discharging","next":"empty about 19:56",
+        {"slot":"1","no":15,"name":"Acme Ready","place":null,"label":"950 mAh on the label","level":62,"color":"orange","word":"discharging","next":"empty about 19:56",
          "program":"Cycle","mah":$mah,"time":"1:08 h","volts":"1.21","amps":"0.13","fast":false,"warn":null,"danger":false},
         {"slot":"2","no":null,"name":null,"place":null,"level":5,"color":"blue","word":"charging","next":"charging","program":null,
          "mah":10,"time":"1 min","volts":null,"amps":null,"fast":false,"warn":null,"danger":false},
@@ -21,6 +21,7 @@ class ChargerTest {
         val (a, b) = c.slots
         assertEquals(listOf(15, 114, 62), listOf(a.no, a.mah, a.level))
         assertEquals("1.21 V, 0.13 A, CYCLE, 1:08 h", a.numbers())
+        assertEquals(listOf("950 mAh on the label", ""), listOf(a.label, b.label))
         // nothing there is nothing, not the word "null"
         assertNull(b.no)
         assertEquals(listOf("", "", "", "1 min"), listOf(b.name, b.place, b.warn, b.numbers()))
