@@ -226,6 +226,31 @@ fn choosing_adding_and_mistakes() {
     w.click("Close");
 }
 
+/// Many types: the list uses the height of the window, and its buttons are never outside.
+#[test]
+fn long_lists_fit() {
+    for (name, size) in [("long", [1100.0, 780.0]), ("long-small", [800.0, 520.0])] {
+        let mut w = Window::demo(name, size, egui::Theme::Dark);
+        let one = w.app().data.models[0].clone();
+        for i in 0..30 {
+            w.app().data.models.push(Model { id: format!("m{i}"), name: format!("Number {i}"), ..one.clone() });
+        }
+        for (form, last) in [(forms::Form::Types, "Close"), (pick(), "Cancel")] {
+            w.app().form = form;
+            w.steps();
+            w.shot(if last == "Close" { "types" } else { "pick" });
+            let button = w.h.get_by_label(last).rect();
+            w.steps();
+            assert_eq!(w.h.get_by_label(last).rect(), button, "{name}: {last} moves");
+            assert!(button.bottom() < size[1] - 20.0, "{name}: {last} at {button:?}");
+        }
+    }
+}
+
+fn pick() -> forms::Form {
+    forms::Form::Pick { session: "none".into(), slot: "1".into(), find: String::new() }
+}
+
 #[test]
 fn back_and_forward() {
     use egui::PointerButton::{Extra1, Extra2};

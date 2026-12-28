@@ -36,6 +36,7 @@ What is new for the people who use it. The files are on the
 ### Changed
 
 - The curves always say which slot they belong to
+- The windows for types, batteries and stickers are wider, and their lists use the height that is there
 - After a pause, a charge can't be overwritten any more with the numbers of another battery. If in doubt, a new one
   begins (#7)
 - **When a battery is empty:** if it was never measured, the time was often hours too late. Now the program expects that a

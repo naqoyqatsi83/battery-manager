@@ -54,6 +54,10 @@ pub struct Add {
     note: String,
 }
 
+/// How wide the windows are, and the fields in them. The program itself is never narrower than 800.
+const WIDTH: f32 = 640.0;
+const FIELD: f32 = 514.0;
+
 fn blank() -> Model {
     Model { id: String::new(), vendor: String::new(), name: String::new(), size: "AA".into(), tech: "NiMH".into(), rated: 2000 }
 }
@@ -95,6 +99,13 @@ impl Form {
     }
 }
 
+/// For a long list: as high as it needs, up to what the program's window has left after the texts and buttons around it.
+fn list(ui: &Ui) -> egui::ScrollArea {
+    let most = (ui.ctx().content_rect().height() - 300.0).max(160.0);
+    // without the minimum it would grow a bit with every frame, and the buttons below would move away from the mouse
+    egui::ScrollArea::vertical().max_height(most).min_scrolled_height(most)
+}
+
 fn long(m: &Model) -> String {
     format!("{} {}, {}, {} mAh, {}", m.vendor, m.name, m.size, m.rated, tech(&m.tech))
 }
@@ -110,7 +121,7 @@ fn grid(ui: &mut Ui, id: &str, add: impl FnOnce(&mut Ui)) {
 }
 
 fn line(ui: &mut Ui, text: &mut String, hint: &str) {
-    ui.add(TextEdit::singleline(text).hint_text(hint).desired_width(280.0).margin(vec2(10.0, 6.0)).char_limit(80));
+    ui.add(TextEdit::singleline(text).hint_text(hint).desired_width(FIELD).margin(vec2(10.0, 6.0)).char_limit(80));
 }
 
 fn model_fields(ui: &mut Ui, m: &mut Model) {
@@ -145,13 +156,13 @@ fn model_fields(ui: &mut Ui, m: &mut Model) {
     row(ui, "Capacity", |ui| drop(ui.add(DragValue::new(&mut m.rated).range(1..=20000).suffix(" mAh").speed(10))));
     row(ui, "Technology", |ui| {
         ui.vertical(|ui| {
-            ComboBox::from_id_salt("tech").width(280.0).selected_text(tech(&m.tech)).show_ui(ui, |ui| {
+            ComboBox::from_id_salt("tech").width(FIELD).selected_text(tech(&m.tech)).show_ui(ui, |ui| {
                 for t in TECHS {
                     ui.selectable_value(&mut m.tech, t.to_string(), tech(t));
                 }
             });
             if m.tech == "Li-ion" {
-                ui.set_max_width(290.0);
+                ui.set_max_width(FIELD);
                 ui.label(RichText::new("Li-ion batteries must never go into this charger! You can keep them in the list, then you are warned when one is in a slot.").small().strong().color(RED));
             }
         });
@@ -207,7 +218,8 @@ impl App {
         let shown = egui::Modal::new(egui::Id::unique("form"))
             .frame(egui::Frame::popup(ui.style()).corner_radius(14).inner_margin(22))
             .show(ui.ctx(), |ui| {
-                ui.set_width(430.0);
+                // a short question needs less
+                ui.set_width(if matches!(form, Form::Remove(_)) { 430.0 } else { WIDTH });
                 self.form(ui, &mut form)
             });
         let closed = shown.should_close();
@@ -252,7 +264,7 @@ impl App {
                 fit.sort_by_key(|b| b.no.to_string() != find.trim());
                 let enter = ui.input(|i| i.key_pressed(egui::Key::Enter)).then(|| fit.first().map(|b| b.id.clone())).flatten();
                 let mut chosen = enter.map(Some);
-                egui::ScrollArea::vertical().max_height(300.0).show(ui, |ui| {
+                list(ui).show(ui, |ui| {
                     for b in &fit {
                         let text = format!("{}   {}, {}, {} mAh", b.no, label(b), b.model.size, b.model.rated);
                         if ui.add_sized([ui.available_width(), 34.0], egui::Button::new(text).right_text("")).clicked() {
@@ -289,7 +301,7 @@ impl App {
                 grid(ui, "add", |ui| {
                     row(ui, "Type", |ui| {
                         let now = self.data.models.iter().find(|m| m.id == a.model).map_or("a new type".into(), long);
-                        ComboBox::from_id_salt("model").width(280.0).truncate().selected_text(now).show_ui(ui, |ui| {
+                        ComboBox::from_id_salt("model").width(FIELD).truncate().selected_text(now).show_ui(ui, |ui| {
                             for m in &self.data.models {
                                 ui.selectable_value(&mut a.model, m.id.clone(), long(m));
                             }
@@ -324,7 +336,7 @@ impl App {
                 title(ui, &format!("Battery {}", self.data.battery(Some(&b.id)).map_or(b.no, |b| b.no)));
                 grid(ui, "edit", |ui| {
                     row(ui, "Type", |ui| {
-                        ComboBox::from_id_salt("model").width(280.0).truncate().selected_text(long(&b.model)).show_ui(ui, |ui| {
+                        ComboBox::from_id_salt("model").width(FIELD).truncate().selected_text(long(&b.model)).show_ui(ui, |ui| {
                             for m in &self.data.models {
                                 ui.selectable_value(&mut b.model, m.clone(), long(m));
                             }
@@ -417,7 +429,7 @@ impl App {
                 title(ui, "Types");
                 ui.label(RichText::new("A type is described once. All batteries of it share the description.").color(dim(ui)));
                 let mut act = Act::Stay;
-                egui::ScrollArea::vertical().max_height(340.0).show(ui, |ui| {
+                list(ui).show(ui, |ui| {
                     for m in &self.data.models {
                         if ui.add_sized([ui.available_width(), 34.0], egui::Button::new(long(m)).truncate().right_text("")).clicked() {
                             act = Act::Open(Form::Type(Box::new(m.clone())));
