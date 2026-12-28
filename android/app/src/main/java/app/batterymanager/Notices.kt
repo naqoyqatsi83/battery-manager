@@ -23,7 +23,8 @@ object Notices {
             NotificationChannel("ready-sound", "Batteries are finished, with sound", NotificationManager.IMPORTANCE_DEFAULT),
             // who switches this on wants to notice it, also on a watch: it buzzes, but makes no sound
             NotificationChannel("step", "Steps of a program", NotificationManager.IMPORTANCE_DEFAULT).apply { setSound(null, null); enableVibration(true) },
-            NotificationChannel("full", "Should be full, but still charging", NotificationManager.IMPORTANCE_DEFAULT).apply { setSound(null, null); enableVibration(true) },
+            // rare, and the battery can be hot: with sound, and it pops up
+            NotificationChannel("full-loud", "Should be full, but still charging", NotificationManager.IMPORTANCE_HIGH).apply { enableVibration(true) },
             NotificationChannel("listening", "Connection to the computer", NotificationManager.IMPORTANCE_MIN).apply { setShowBadge(false) },
         ))
     }
@@ -75,7 +76,7 @@ object Notices {
     fun step(c: Context, news: List<Pair<String, String>>) = each(c, "step", news)
 
     /** It should be full already. Goes away with the battery's next step, like a step. */
-    fun full(c: Context, news: List<Pair<String, String>>) = each(c, "full", news)
+    fun full(c: Context, news: List<Pair<String, String>>) = each(c, "full-loud", news)
 
     private fun each(c: Context, channel: String, news: List<Pair<String, String>>) =
         news.forEach { (key, text) -> parts(text).let { (title, what) -> manager(c).notify(key.substringBefore(':'), STEP, build(c, channel, title, what, false).build()) } }
