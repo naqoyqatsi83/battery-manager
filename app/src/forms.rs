@@ -1,10 +1,11 @@
 //! The windows in the window: adding, editing, choosing.
 use crate::draw::{ORANGE, RED, dim, duration, strong_button};
-use crate::pages::{end, hit, label, tech};
+use crate::pages::{chip, end, hit, label, tech};
 use crate::stickers::{HOW, Paper, Sheet};
 use crate::{App, Data};
 use battery_core::store::{Battery, Model, SIZES, Session, TECHS};
 use eframe::egui::{self, Align, ComboBox, DragValue, Grid, Layout, RichText, TextEdit, Ui, vec2};
+use std::collections::BTreeSet;
 
 const VENDORS: [&str; 13] = [
     "Ansmann",
@@ -32,6 +33,8 @@ pub enum Form {
     },
     Add(Box<Add>),
     Edit(Box<Battery>),
+    /// What several batteries are used in: their ids, and the text.
+    UsedIn(Vec<String>, String),
     Types,
     Type(Box<Model>),
     /// Make stickers.
@@ -92,6 +95,13 @@ impl Form {
             paper: Paper::A4,
             used: 0,
         })
+    }
+
+    pub fn used_in(d: &Data, ids: &BTreeSet<String>) -> Form {
+        let all: Vec<&Battery> = d.batteries.iter().filter(|b| ids.contains(&b.id)).collect();
+        // what they have in common already
+        let same = all.first().filter(|a| all.iter().all(|b| b.place == a.place)).map(|b| b.place.clone());
+        Form::UsedIn(all.iter().map(|b| b.id.clone()).collect(), same.unwrap_or_default())
     }
 
     pub fn edit(b: &Battery) -> Form {
@@ -352,6 +362,43 @@ impl App {
                 let unused = self.data.sessions.iter().all(|s| s.battery.as_ref() != Some(&b.id));
                 foot(ui, Some("Save"), unused, &self.problem)
             }
+            Form::UsedIn(ids, place) => {
+                let n = ids.len();
+                title(ui, &if n == 1 { "Used in".into() } else { format!("Used in, for {n} batteries") });
+                let all: Vec<&Battery> = ids.iter().filter_map(|id| self.data.battery(Some(id))).collect();
+                let most = (ui.ctx().content_rect().height() - 400.0).max(80.0);
+                egui::ScrollArea::vertical().id_salt("which").max_height(most).show(ui, |ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        for b in &all {
+                            let now = if b.place.is_empty() { String::new() } else { format!(" ({})", b.place) };
+                            ui.label(RichText::new(b.no.to_string()).strong());
+                            ui.label(RichText::new(format!("{}{now}", label(b))).color(dim(ui)));
+                            ui.add_space(8.0);
+                        }
+                    });
+                });
+                ui.add_space(6.0);
+                grid(ui, "used in", |ui| {
+                    row(ui, "Used in", |ui| line(ui, place, "e.g. torch, or empty"));
+                });
+                let known: BTreeSet<&str> = self.data.batteries.iter().map(|b| b.place.trim()).filter(|p| !p.is_empty()).collect();
+                if !known.is_empty() {
+                    ui.label(RichText::new("Or one of these:").color(dim(ui)));
+                    egui::ScrollArea::vertical().id_salt("known").max_height(120.0).show(ui, |ui| {
+                        ui.horizontal_wrapped(|ui| {
+                            for p in known {
+                                if ui.add(chip(place.trim() == p, p)).clicked() {
+                                    *place = p.into();
+                                }
+                            }
+                        });
+                    });
+                }
+                if place.trim().is_empty() && all.iter().any(|b| !b.place.is_empty()) {
+                    ui.label(RichText::new("Empty: what they are used in now is taken away.").color(ORANGE));
+                }
+                foot(ui, Some("Save"), false, &self.problem)
+            }
             Form::Stickers(s) => {
                 title(ui, "Stickers");
                 grid(ui, "stickers", |ui| {
@@ -499,6 +546,14 @@ impl App {
                 } else {
                     Form::Edit(b)
                 }
+            }
+            Form::UsedIn(ids, place) => {
+                if self.act(|s| s.use_in(&ids, place.trim())).is_none() {
+                    return Form::UsedIn(ids, place);
+                }
+                self.ticked.clear();
+                self.ticked_last = None;
+                Form::None
             }
             Form::Type(m) => {
                 if self.act(|s| s.save_model(&m)).is_some() {
