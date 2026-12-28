@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Paint
+import android.graphics.RectF
 import android.graphics.Typeface
 import android.text.format.DateUtils
 import android.view.GestureDetector
@@ -153,6 +154,8 @@ class CurvePage(context: Context, private val ask: (String, Curve.View?, Boolean
         private val small = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = ink; alpha = 180; textSize = 12 * scale }
         private val head = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = ink; textSize = 15 * scale; isFakeBoldText = true }
         private val mark = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 12 * scale; isFakeBoldText = true }
+        private val tags = Tags(dp, scale)
+        private val area = RectF()
         private val slop = ViewConfiguration.get(context).scaledTouchSlop
 
         private val x0 get() = 46 * dp
@@ -266,10 +269,11 @@ class CurvePage(context: Context, private val ask: (String, Curve.View?, Boolean
                 canvas.drawLine(px(c.at[n]), py(l.values[n]), px(c.at[n + 1]), py(l.values[n + 1]), stroke)
             }
             if (i != null) canvas.drawLine(px(c.at[i]), y0, px(c.at[i]), y1, small)
-            for (l in some) {
-                if (i != null) { stroke.color = l.color(i); canvas.drawCircle(px(c.at[i]), py(l.values[i]), 4 * dp, stroke) }
-                else marks(canvas, l, points.filter { c.at[it] in v.from..v.to }, { px(c.at[it]) }, ::py)
-            }
+            area.set(x0, y0, x1, y1)
+            tags.begin()
+            val inView = points.filter { c.at[it] in v.from..v.to }
+            for (l in some) marks(canvas, l, inView, { px(c.at[it]) }, ::py)
+            if (i != null) for (l in some) { stroke.color = l.color(i); canvas.drawCircle(px(c.at[i]), py(l.values[i]), 4 * dp, stroke) }
             canvas.restore()
         }
 
@@ -280,15 +284,7 @@ class CurvePage(context: Context, private val ask: (String, Curve.View?, Boolean
             val low = seen.minBy { l.values[it] }
             val texts = listOf(high to true, low to false).map { (i, up) -> Triple(i, up, "%.${digits}f".format(l.values[i])) }
                 .distinctBy { it.third }.filter { (_, _, t) -> t.any { it in '1'..'9' } }
-            mark.textSize = 12 * scale
-            for ((i, up, t) in texts) {
-                val x = px(i); val y = py(l.values[i])
-                stroke.color = l.color(i)
-                canvas.drawCircle(x, y, 3.5f * dp, stroke)
-                mark.color = l.color(i)
-                val wide = mark.measureText(t)
-                canvas.drawText(t, (x - wide / 2).coerceIn(x0 + 2 * dp, x1 - wide), if (up) y - 7 * dp else y + 16 * dp, mark)
-            }
+            for ((i, up, t) in texts) tags.draw(canvas, area, px(i), py(l.values[i]), t, l.color(i), up)
         }
     }
 

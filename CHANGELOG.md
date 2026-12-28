@@ -33,7 +33,8 @@ What is new for the people who use it. The files are on the
   found out what it means in degrees (#29)
 - **Curves:** the highest and the lowest value are always marked (#27). The current is blue while the battery is charged and
   orange while it is discharged, like the capacity
-- **Curves, closely:** drag over a part of a curve, or Ctrl + wheel. Close enough, it shows every recorded value
+- **Curves, closely:** drag over a part of a curve, or Ctrl + wheel. Then a drag moves it, and Shift + drag
+  looks closer. Close enough, it shows every recorded value
 - **Capacity on the label:** the charger's page and the phone show it, and what the battery held before (#23)
 - **Dates** in the format you like
 - **Back and forward** with the buttons of the mouse, or Alt with the arrows
