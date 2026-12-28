@@ -360,9 +360,12 @@ fn filters_and_what_is_in_the_charger() {
     w.shot("inside");
     // nobody hears the charger: it doesn't look as if this were now
     let at = w.app().shared.live().at;
-    w.app().shared.live().at = at.map(|t| t - 600.0);
-    w.h.run_steps(1);
-    let old = w.sees("was in slot 1, ") && !w.sees("slot 1, charging");
+    // again if a packet of the pretend charger comes just in between
+    let old = (0..5).any(|_| {
+        w.app().shared.live().at = at.map(|t| t - 600.0);
+        w.h.run_steps(1);
+        w.sees("was in slot 1, ") && !w.sees("slot 1, charging")
+    });
     w.shot("asleep");
     assert!(old);
     w.app().shared.live().at = at;
