@@ -43,7 +43,7 @@ impl Key {
 }
 
 /// Goes up when one side says something new that the other one has to understand. The same number is in the app's Version.kt.
-pub const WORDS: u32 = 3;
+pub const WORDS: u32 = 4;
 
 /// What the program and the app tell each other at the start of a connection, "<words> <release>", so that both notice when
 /// one of them is older. The numbers are compared, not the text: 0.10.0 is newer than 0.9.0.

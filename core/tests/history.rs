@@ -205,6 +205,22 @@ fn every_step_of_a_program() {
 }
 
 #[test]
+fn the_second_charge_of_a_cycle_begins_at_zero() {
+    let mut c = Charger::new();
+    c.say(3, &[("1", true, "Cycle", "Charging", 160, 1.4, 1.0, 2761.0, 0.0)]);
+    c.say(3, &[("1", true, "Cycle", "Discharging", 400, 0.9, 0.3, 2761.0, 1738.0)]);
+    let one = |c: &Charger| c.s.open_sessions()["1"].clone();
+    assert_eq!(one(&c).charged, 2761.0);
+    // for about two minutes the charger says 0
+    c.say(3, &[("1", true, "Cycle", "Charging", 401, 0.9, 1.0, 0.0, 1738.0)]);
+    assert_eq!((one(&c).charged, one(&c).capacity), (0.0, Some(1738.0)));
+    // taken out now, it still was a whole charge
+    assert!(one(&c).counts(2600));
+    c.say(3, &[("1", true, "Cycle", "Charging", 403, 1.2, 1.0, 17.0, 1738.0)]);
+    assert_eq!(one(&c).charged, 17.0);
+}
+
+#[test]
 fn scan_fills_the_slots_in_order() {
     let mut c = Charger::new();
     let b = c.batteries(5);

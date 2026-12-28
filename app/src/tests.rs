@@ -396,6 +396,20 @@ fn sorted_lists_and_dates() {
 }
 
 #[test]
+fn a_battery_that_should_be_full() {
+    let mut w = Window::demo("full", [1100.0, 780.0], egui::Theme::Dark);
+    assert!(!w.sees("should be full"));
+    // the one in slot 1 was measured, and holds much less than what has gone in
+    let id = w.app().shared.store().open_sessions()["1"].battery.clone().expect("known");
+    w.app().data.capacities.insert(id, 500.0);
+    let before = w.places();
+    w.steps();
+    assert!(w.sees("should be full. Is it hot?") && w.sees("but it holds only 500. If it is hot, take it out!"));
+    assert_eq!(w.places(), before, "something moved");
+    w.shot("hint");
+}
+
+#[test]
 fn several_batteries_together() {
     let mut w = Window::demo("several", [1100.0, 780.0], egui::Theme::Dark);
     w.click("Batteries");

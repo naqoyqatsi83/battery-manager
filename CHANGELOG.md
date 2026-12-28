@@ -29,6 +29,10 @@ What is new for the people who use it. The files are on the
   moved with the mouse (#21)
 - **Batteries, in the charger:** the list shows which ones are in it, in which slot, and what they do (#22)
 - **Batteries, filters:** by size, vendor, type and place, or only the ones in a charger (#24)
+- **Should be full:** a hint when a battery has taken much more than it holds, or more than its label says, and is still
+  charging: it can be hot. In the window and on the phone, which also pops up with a sound if wanted. The program can't measure or stop
+  anything. Needs the new version on both sides (#40)
+- After the discharge of CYCLE the program still showed the mAh of the first charge for two minutes
 - **Batteries, several at once:** tick them in the list, with Shift a whole row of them, and say for all together what they
   are used in
 - **Temperature:** the charger's own number for it is recorded with every charge. It isn't shown yet: first it has to be

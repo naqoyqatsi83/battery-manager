@@ -8,7 +8,7 @@ class Version private constructor(private val release: List<Int>, val words: Int
 
     companion object {
         /** Goes up when one side says something new that the other one has to understand. The same number is in core/src/pair.rs. */
-        const val WORDS = 3
+        const val WORDS = 4
 
         /** Null if it makes no sense. A build between two releases, "0.6.1-test.250", counts like the release before it. */
         fun of(text: String): Version? {
