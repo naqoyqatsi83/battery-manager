@@ -62,8 +62,8 @@ pub fn too_much(state: &State, store: &Store, known: &Known) -> Vec<(String, Str
         let s = store.open_sessions().get(l.name)?;
         let b = s.battery.as_ref().and_then(|id| known.batteries.get(id));
         let why = should_be_full(s, b, b.and_then(|b| known.capacities.get(&b.id).copied()), l.amps)?;
-        // CYCLE charges twice
-        let which = if s.capacity.is_some() { "again" } else { "first" };
+        // CYCLE charges twice, ALIVE perhaps more often
+        let which = s.capacity.map_or("first".into(), |c| format!("in{c:.0}"));
         Some((format!("{}:{which}", store.root(&s.id).ok()?), format!("{} {why}. {FEEL_IT}", name_in_slot(b, s))))
     };
     state.slots.iter().filter_map(one).collect()

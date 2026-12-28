@@ -111,7 +111,8 @@ pub const FIRST: f64 = 300.0;
 impl Session {
     /// Was this a charge that wears a battery with this capacity? A minute for a test, or topping up a full one, is not.
     pub fn counts(&self, rated: i64) -> bool {
-        self.charged >= rated as f64 * 0.1
+        // what was measured was charged before, also if the battery was taken out right after that
+        self.charged >= rated as f64 * 0.1 || self.capacity.is_some()
     }
 }
 
@@ -901,6 +902,10 @@ impl Store {
         }
         cur.error |= s.refused();
         cur.empty |= s.mode == "Charging" && s.volts < EMPTY && t - cur.started < FIRST;
+        // the second charge of a cycle: the charger needs two minutes to count something, and the old number isn't true any more
+        if s.mode == "Charging" && cur.mode == "Discharging" {
+            cur.charged = 0.0;
+        }
         // the charger clears both numbers when a new cycle starts; keep the last real ones
         if s.charged > 0.0 {
             cur.charged = s.charged;
