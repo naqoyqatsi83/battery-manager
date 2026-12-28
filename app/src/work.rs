@@ -4,7 +4,7 @@
 //! neither a sleeping network drive nor a phone that is not there can hold up the rest. There is only one per user.
 //! The window works on the same database. What is not in there, the charger's last packet for example, the recorder writes
 //! into `live.json` every second.
-use crate::draw::Dates;
+use crate::draw::{self, Dates};
 use crate::outlook::{Known, for_phone, past};
 use battery_core::charger::{SLOTS, State, parse};
 use battery_core::port::{Cable, Port};
@@ -504,6 +504,17 @@ fn in_charger(s: &Shared, known: &mut Known) -> String {
     format!("charger {}", for_phone(ago, state.as_ref(), store.open_sessions(), known))
 }
 
+/// The phone asks for the curves of what is in a slot: "<slot>", or "<slot> <from> <to>" for a part of them, in seconds.
+fn curve(s: &Shared, what: &str) -> String {
+    let mut words = what.split(' ');
+    let slot = words.next().unwrap_or_default();
+    let numbers: Vec<f64> = words.filter_map(|w| w.parse().ok()).filter(|x: &f64| x.is_finite()).collect();
+    let view = if let [from, to] = numbers[..] { Some((from, to)) } else { None };
+    let store = s.store();
+    let all = store.open_sessions().get(slot).and_then(|x| Some((x, store.samples(&x.id).ok()?)));
+    format!("curve {slot} {}", all.map_or(json!({}), |(x, samples)| draw::for_phone(x, &samples, view, now())))
+}
+
 /// As long as the connection lasts: collects scans, asks for one when nobody knows what is in the charger, and tells when all
 /// is ready. The phone shows every question only once, by its key. While somebody looks at the app, it gets the charger too.
 fn hold(s: &Shared, mut t: pair::Talk, key: &pair::Key) -> std::io::Result<()> {
@@ -587,6 +598,8 @@ fn hold(s: &Shared, mut t: pair::Talk, key: &pair::Key) -> std::io::Result<()> {
             looking = Some(None);
         } else if m == "enough" {
             looking = None;
+        } else if let Some(what) = m.strip_prefix("curve ") {
+            t.send(&curve(s, what))?;
         } else if let Some(all) = pair::scans(&m).filter(|a| !a.is_empty()) {
             for x in &all {
                 let numbers: Vec<i64> = x.batteries.iter().map(|&n| n.into()).collect();
@@ -702,6 +715,21 @@ mod tests {
         }
         assert_eq!((&seen[0]["slots"][1]["mah"], &seen[0]["slots"][1]["word"]), (&json!(250.0), &json!("discharging")));
         assert_eq!(seen[1]["slots"][0], json!({"slot": "1"}));
+        // its curves, or a part of them. Nothing in a slot is no curve, and nonsense doesn't end the connection
+        let mut curve = |what: &str| {
+            p.say(&format!("curve {what}"));
+            loop {
+                let m = p.hear().unwrap();
+                if let Some(x) = m.strip_prefix("curve ") {
+                    let (slot, x) = x.split_once(' ').unwrap();
+                    return (slot.to_string(), serde_json::from_str::<Value>(x).unwrap());
+                }
+            }
+        };
+        let (slot, all) = curve("2");
+        assert_eq!((&*slot, &all["out"], &all["v"], &all["flow"]), ("2", &json!([250]), &json!([1200]), &json!("o")));
+        assert_eq!((&all["view"], &curve("2 0 60").1["view"]), (&Value::Null, &json!([0.0, 60.0])));
+        assert_eq!([curve("1").1, curve("x y z").1], [json!({}), json!({})]);
         // one more may be on its way already
         p.say("enough");
         std::thread::sleep(Duration::from_millis(1500));

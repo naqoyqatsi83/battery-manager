@@ -11,9 +11,9 @@ import android.view.View
 import android.widget.LinearLayout
 import android.widget.TextView
 
-/** What is in the charger: a line for every battery, only to look at. */
+/** What is in the charger: a line for every battery. A tap on one opens its curves. */
 @SuppressLint("SetTextI18n", "ViewConstructor")
-class ChargerView(context: Context) : LinearLayout(context) {
+class ChargerView(context: Context, private val open: (Slot) -> Unit) : LinearLayout(context) {
     private val dp = resources.displayMetrics.density
     private fun px(x: Int) = (x * dp).toInt()
     private fun text(size: Float) = TextView(context).apply { textSize = size }
@@ -23,12 +23,14 @@ class ChargerView(context: Context) : LinearLayout(context) {
     private val plain = title.currentTextColor
     private val rows = List(6) { Row() }
     private val empty = text(14f).apply { alpha = DIM; gravity = Gravity.CENTER }
+    private val tip = text(14f).apply { alpha = DIM; gravity = Gravity.CENTER; text = "Tap a battery to see its curves" }
 
     init {
         orientation = VERTICAL
         addView(title, LayoutParams(-1, -2).apply { bottomMargin = px(4) })
         rows.forEach { addView(it, LayoutParams(-1, -2).apply { topMargin = px(12) }) }
         addView(empty, LayoutParams(-1, -2).apply { topMargin = px(12) })
+        addView(tip, LayoutParams(-1, -2).apply { topMargin = px(6) })
     }
 
     private fun ink(name: String) = context.getColor(when (name) {
@@ -51,10 +53,11 @@ class ChargerView(context: Context) : LinearLayout(context) {
             else -> "The computer isn't connected.\nThis was at $time:"
         }
         title.setTextColor(if (s.live) plain else ink("orange"))
-        rows.forEachIndexed { i, r -> r.show(full.getOrNull(i), s.live) }
+        rows.forEachIndexed { i, r -> r.show(full.getOrNull(i), s.live, s.connected) }
         val free = s.charger.slots.filter { it.empty }.map { it.slot }
         empty.visibility = if (free.isEmpty() || full.isEmpty()) GONE else VISIBLE
         empty.text = "Empty: ${free.joinToString()}"
+        tip.visibility = if (full.isEmpty() || !s.connected) GONE else VISIBLE
     }
 
     private inner class Row : LinearLayout(context) {
@@ -70,6 +73,9 @@ class ChargerView(context: Context) : LinearLayout(context) {
         init {
             orientation = HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
+            val touch = context.obtainStyledAttributes(intArrayOf(android.R.attr.selectableItemBackground))
+            background = touch.getDrawable(0)
+            touch.recycle()
             addView(battery, LayoutParams(px(30), px(72)).apply { marginEnd = px(14) })
             addView(LinearLayout(context).apply {
                 orientation = VERTICAL
@@ -79,9 +85,12 @@ class ChargerView(context: Context) : LinearLayout(context) {
 
         private fun put(t: TextView, text: String) { t.text = text; t.visibility = if (text.isEmpty()) GONE else VISIBLE }
 
-        fun show(s: Slot?, live: Boolean) {
+        fun show(s: Slot?, live: Boolean, connected: Boolean) {
             visibility = if (s == null) GONE else VISIBLE
             if (s == null) return
+            // the computer has the curves
+            setOnClickListener { open(s) }
+            isClickable = connected
             // what isn't true any more must not look as if it were
             alpha = if (live) 1f else .6f
             number.text = s.no?.toString() ?: "Which battery?"

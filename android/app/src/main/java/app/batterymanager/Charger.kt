@@ -56,7 +56,7 @@ class Charger(val slots: List<Slot>, val fresh: Boolean, val heard: Long?) {
 class Chargers(private val load: () -> String, private val save: (String) -> Unit) {
     private class Told(val at: Long, val text: String, val charger: Charger)
     /** `live`: this is how it is now. */
-    class Shown(val charger: Charger, val live: Boolean, val connected: Boolean)
+    class Shown(val id: String, val charger: Charger, val live: Boolean, val connected: Boolean)
 
     private val all = HashMap<String, Told>()
 
@@ -77,7 +77,7 @@ class Chargers(private val load: () -> String, private val save: (String) -> Uni
     /** The one that hears its charger now, or else the one that heard it last. A computer without a charger has nothing to show. */
     @Synchronized fun best(connected: Set<String>, now: Long): Shown? = all
         .filter { it.value.charger.heard != null }
-        .map { (id, t) -> Shown(t.charger, id in connected && t.charger.fresh && now - t.at < QUIET, id in connected) }
+        .map { (id, t) -> Shown(id, t.charger, id in connected && t.charger.fresh && now - t.at < QUIET, id in connected) }
         .maxWithOrNull(compareBy<Shown>({ it.live }, { it.charger.heard }))
 
     private companion object {

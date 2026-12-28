@@ -44,6 +44,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var detail: TextView
     private var plain = 0
     private lateinit var inside: ChargerView
+    private lateinit var curves: CurvePage
     private lateinit var pair: Button
     private lateinit var charger: Button
     private lateinit var done: Button
@@ -81,7 +82,7 @@ class MainActivity : ComponentActivity() {
         fun text(size: Float) = TextView(this).apply { textSize = size; gravity = Gravity.CENTER; setPadding(space, space, space, space) }
         big = text(30f).also(box::addView)
         detail = text(18f).also(box::addView)
-        inside = ChargerView(this).also { box.addView(it, LinearLayout.LayoutParams(-1, -2)) }
+        inside = ChargerView(this) { curves.open(it, link.olderCharger()); back.isEnabled = true }.also { box.addView(it, LinearLayout.LayoutParams(-1, -2)) }
         fun button(size: Float, action: () -> Unit) = Button(this).apply { isAllCaps = false; textSize = size; setPadding(2 * space, space, 2 * space, space); setOnClickListener { action() } }
         charger = button(22f) { scan(true) }.apply { text = "Scan the charger" }
         pair = button(16f) { if (link.paired) computers() else scan(false) }
@@ -125,8 +126,9 @@ class MainActivity : ComponentActivity() {
             addView(charger, LinearLayout.LayoutParams(-2, -2).apply { gravity = Gravity.CENTER_HORIZONTAL; topMargin = space / 2; bottomMargin = space / 2 })
             addView(version, LinearLayout.LayoutParams(-1, -2))
         }
+        curves = CurvePage(this, link::curve, ::closed)
         setContentView(FrameLayout(this).apply {
-            addView(page, FrameLayout.LayoutParams(-1, -1)); addView(scanner)
+            addView(page, FrameLayout.LayoutParams(-1, -1)); addView(curves, FrameLayout.LayoutParams(-1, -1)); addView(scanner)
             setOnApplyWindowInsetsListener { v, i -> i.getInsets(WindowInsets.Type.systemBars()).let { v.setPadding(it.left, it.top, it.right, it.bottom) }; i }
         })
         // dark clock and symbols at the top on a light background
@@ -148,14 +150,18 @@ class MainActivity : ComponentActivity() {
         if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), NOTICES)
     }
 
-    private val back = object : OnBackPressedCallback(false) { override fun handleOnBackPressed() = scanned() }
+    private val back = object : OnBackPressedCallback(false) { override fun handleOnBackPressed() = if (scanner.visibility == View.VISIBLE) scanned() else closed() }
+
+    private fun closed() { curves.close(); back.isEnabled = false }
 
     override fun onStart() {
         super.onStart()
         link.watchers.add(watch)
         link.viewer = ::showCharger
+        link.reader = curves::got
         link.use(this)
         link.look(true)
+        curves.run(true)
         inside.postDelayed(clock, 5000)
         Listener.follow(this)
         show()
@@ -164,6 +170,8 @@ class MainActivity : ComponentActivity() {
     override fun onStop() {
         inside.removeCallbacks(clock)
         link.viewer = null
+        link.reader = null
+        curves.run(false)
         link.look(false)
         link.watchers.remove(watch); link.leave(this); scanned(); super.onStop()
     }
@@ -211,6 +219,7 @@ class MainActivity : ComponentActivity() {
     private fun showCharger() {
         val now = if (link.paired) link.charger() else null
         inside.show(now)
+        now?.charger?.slots?.find { it.slot == curves.slot }?.let(curves::header)
         // the charger is more interesting than the connection
         big.textSize = if (now == null) 30f else 20f
         detail.textSize = if (now == null) 18f else 14f
@@ -317,7 +326,8 @@ class MainActivity : ComponentActivity() {
         camera = null
         preview.controller = null
         scanner.visibility = View.GONE
-        back.isEnabled = false
+        // the curves may be open behind it
+        back.isEnabled = curves.slot != null
     }
 
     override fun onRequestPermissionsResult(code: Int, permissions: Array<String>, results: IntArray) {
