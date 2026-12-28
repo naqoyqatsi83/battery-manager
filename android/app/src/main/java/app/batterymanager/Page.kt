@@ -2,6 +2,9 @@ package app.batterymanager
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.content.res.ColorStateList
+import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.RippleDrawable
 import android.view.Gravity
 import android.widget.Button
 import android.widget.LinearLayout
@@ -25,11 +28,12 @@ abstract class Page(context: Context) : LinearLayout(context) {
     protected fun button(name: String, action: () -> Unit) = Button(context).apply { isAllCaps = false; text = name; setOnClickListener { action() } }
     protected fun buttons(vararg all: Button) = LinearLayout(context).apply { gravity = Gravity.CENTER; all.forEach { addView(it) } }
 
-    protected fun touchable(v: android.view.View) {
-        val touch = context.obtainStyledAttributes(intArrayOf(android.R.attr.selectableItemBackground))
-        v.background = touch.getDrawable(0)
-        touch.recycle()
+    /** Something to tap has to look like it: a surface of its own that answers to the finger. */
+    protected fun surface(color: Int, ink: Int, round: Int, line: Int = 0): RippleDrawable {
+        fun shape(fill: Int) = GradientDrawable().apply { setColor(fill); cornerRadius = round * dp; if (line != 0) setStroke(px(1), line) }
+        return RippleDrawable(ColorStateList.valueOf(faded(ink, 60)), shape(color), shape(ink))
     }
+    protected fun faded(color: Int, alpha: Int) = (color and 0xFFFFFF) or (alpha shl 24)
 
     init {
         orientation = VERTICAL

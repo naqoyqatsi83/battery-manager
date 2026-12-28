@@ -69,6 +69,7 @@ pub fn list(from: usize, known: &Known, places: &HashMap<String, (String, &'stat
             "id": b.id,
             "no": b.no,
             "name": short(&label(b)),
+            "vendor": short(&b.model.vendor),
             "size": b.model.size,
             "tech": tech(&b.model.tech),
             "rated": b.model.rated,
@@ -90,7 +91,10 @@ pub fn list(from: usize, known: &Known, places: &HashMap<String, (String, &'stat
 
 /// One battery: what the window shows on its page. `sessions`: its own, the newest first. `with`: the current it was
 /// measured with.
-pub fn battery(b: &Battery, sessions: &[Session], with: Option<f64>, dates: Dates) -> Value {
+pub fn battery(b: &Battery, sessions: &[Session], with: Option<f64>, dates: Dates, now: f64) -> Value {
+    let mut life: Vec<[i64; 2]> =
+        sessions.iter().filter_map(|s| Some([(now - s.started).round() as i64, s.capacity?.round() as i64])).take(60).collect();
+    life.reverse();
     let mut facts = Vec::new();
     let mut fact = |name: &str, text: String| {
         if !text.is_empty() {
@@ -119,6 +123,9 @@ pub fn battery(b: &Battery, sessions: &[Session], with: Option<f64>, dates: Date
         "no": b.no,
         "name": short(&label(b)),
         "retired": b.retired,
+        "rated": b.model.rated,
+        // how many seconds ago, and what it held; the oldest first
+        "life": life,
         "word": newest.map(|(_, c)| health(c / b.model.rated as f64).1),
         "facts": facts,
     });
@@ -200,16 +207,17 @@ mod tests {
             empty: false,
         };
         let sessions: Vec<Session> = (0..300).map(one).collect();
-        let v = battery(&all[0], &sessions, Some(0.25), Dates::Iso);
+        let v = battery(&all[0], &sessions, Some(0.25), Dates::Iso, 1e9);
         assert!(v.to_string().len() < 8000);
         assert_eq!((&v["health"], &v["word"], &v["holds"]), (&json!("70 %"), &json!("weak"), &json!("700 mAh")));
         let charges = v["charges"].as_array().unwrap();
+        assert_eq!((&v["life"][59], v["life"].as_array().unwrap().len()), (&json!([100_000, 700]), 60));
         assert!(charges.len() > 20 && charges.len() as u64 + v["more"].as_u64().unwrap() == 300);
         assert_eq!((&charges[0]["held"], &charges[1]["held"]), (&Value::Null, &json!("700 mAh")));
         assert_eq!((&charges[0]["numbers"], &charges[0]["end"]), (&json!("in 1000 mAh, out 700 mAh"), &json!("finished")));
         assert!(v["facts"].to_string().contains("300+, 300.0 Ah altogether"));
         // never charged
-        let v = battery(&all[1], &[], None, Dates::Iso);
+        let v = battery(&all[1], &[], None, Dates::Iso, 1e9);
         assert_eq!((&v["health"], &v["charges"], &v["more"]), (&Value::Null, &json!([]), &json!(0)));
     }
 }

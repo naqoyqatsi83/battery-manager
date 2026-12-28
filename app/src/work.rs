@@ -527,7 +527,7 @@ fn battery(s: &Shared, id: &str, known: &mut Known) -> String {
     let one = known.batteries.get(id).and_then(|b| {
         let sessions = store.sessions(Some(id)).ok()?;
         let with = sessions.iter().find(|s| s.capacity.is_some()).and_then(|s| store.measured_with(&s.id).ok()?);
-        Some(phone::battery(b, &sessions, with, known.dates))
+        Some(phone::battery(b, &sessions, with, known.dates, now()))
     });
     format!("battery {}", one.unwrap_or(json!({})))
 }

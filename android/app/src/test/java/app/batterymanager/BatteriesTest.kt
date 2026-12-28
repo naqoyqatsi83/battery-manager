@@ -47,8 +47,27 @@ class BatteriesTest {
         for (no in listOf("27", "260", "lamp", "acme 5")) assertTrue(no, !b.hit(no))
     }
 
+    @Test fun filters() {
+        fun b(no: Int, size: String, vendor: String, place: String, inside: String = "") =
+            Battery(org.json.JSONObject("""{"id":"$no","no":$no,"size":"$size","vendor":"$vendor","tech":"NiMH","place":"$place","in":"$inside"}"""))
+        val all = listOf(b(1, "AAA", "Varta", "torch"), b(2, "AA", "Acme", "", "slot 1, charging"), b(3, "AA", "Varta", "clock"))
+        fun shown(f: Filter) = all.filter(f::fits).map { it.no }
+        val c = Choices(all, true)
+        assertEquals(listOf(listOf("AA", "AAA"), listOf("Acme", "Varta"), listOf("NiMH"), listOf("clock", "torch")), listOf(c.sizes, c.vendors, c.techs, c.places))
+        assertEquals(listOf(true, false), listOf(c.inside, Choices(all, false).inside))
+        assertEquals(listOf(1, 2, 3), shown(Filter()))
+        assertEquals(listOf(2, 3), shown(Filter().size("AA")))
+        assertEquals(listOf(1, 2, 3), shown(Filter().size("AA").size("AAA")))
+        assertEquals(Filter(), Filter().size("AA").size("AA"))
+        assertEquals(listOf(3), shown(Filter(vendor = "Varta", place = "clock")))
+        assertEquals(listOf(2), shown(Filter(inside = true)))
+        assertTrue(Filter(tech = "NiMH").on && !Filter().on)
+        // sold in the meantime, and the computer is gone
+        assertEquals(Filter(vendor = "Acme"), Filter(setOf("AAA"), true, "Acme", place = "torch").among(Choices(listOf(all[1]), false)))
+    }
+
     @Test fun oneBattery() {
-        val text = """{"id":"b1","no":1,"name":"Acme","retired":true,"word":"good","health":"87 %","color":"green","holds":"2262 mAh","facts":[["Type","AA"],["Note","x"]],
+        val text = """{"id":"b1","no":1,"name":"Acme","retired":true,"word":"good","health":"87 %","color":"green","holds":"2262 mAh","rated":2600,"life":[[500000,2300],[60,2262]],"facts":[["Type","AA"],["Note","x"]],
             "charges":[{"id":"s1","when":"today, 11:41","program":"Cycle","slot":"1","time":"3:35 h","numbers":"in 2419 mAh","held":null,"end":"still in","color":"blue"},
             {"id":"s0","when":"1 Dec","program":null,"slot":"2","time":"5 min","numbers":"","held":"900 mAh","end":"finished","color":"green"}],"more":3}"""
         val d = Details.read(text)!!
@@ -57,6 +76,8 @@ class BatteriesTest {
         assertEquals(listOf("Cycle, slot 1, 3:35 h", "Charge, slot 2, 5 min"), d.charges.map { it.how })
         assertEquals(listOf("", "900 mAh"), d.charges.map { it.held })
         assertEquals(3, d.more)
+        assertEquals(listOf(500000L to 2300, 60L to 2262) to 2600, d.life.map { it.ago to it.mah } to d.rated)
+        assertEquals(0, Details.read("""{"id":"b1","no":1,"facts":[],"charges":[]}""")!!.life.size)
         // never measured, never charged
         assertEquals("", Details.read("""{"id":"b1","no":1,"name":"Acme","word":null,"facts":[],"charges":[]}""")!!.result)
         for (wrong in listOf("", "{}", """{"id":"b1","no":1}""")) assertNull(wrong, Details.read(wrong))

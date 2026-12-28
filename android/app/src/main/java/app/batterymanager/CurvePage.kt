@@ -138,6 +138,7 @@ class CurvePage(context: Context, private val ask: (String, Curve.View?, Boolean
                 val time = DateUtils.formatDateTime(context, then, DateUtils.FORMAT_SHOW_TIME or if (DateUtils.isToday(then)) 0 else DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_ABBREV_MONTH)
                 listOf(Curve.time(c.at[i]), time, c.word(i)).filter { it.isNotEmpty() }.joinToString()
             }
+            view != null -> "One finger moves it, a tap reads it. To read along, hold the finger still first."
             else -> "Touch a curve to read it. Two fingers zoom, a double tap shows all of it."
         }
         plots.forEach { it.invalidate() }
@@ -165,6 +166,10 @@ class CurvePage(context: Context, private val ask: (String, Curve.View?, Boolean
         private var downX = 0f
         private var downY = 0f
         private var fingers = false
+        private var lastX = 0f
+        /** Zoomed in, one finger moves the curve. */
+        private var moving = false
+        private var reading = false
         private var focus = 0f
 
         private val pinch = ScaleGestureDetector(context, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
@@ -180,24 +185,41 @@ class CurvePage(context: Context, private val ask: (String, Curve.View?, Boolean
             }
         }).apply { isQuickScaleEnabled = false }
         private val taps = GestureDetector(context, object : GestureDetector.SimpleOnGestureListener() {
+            override fun onSingleTapUp(e: MotionEvent): Boolean { if (view != null) touch(second(e.x)); return true }
+            override fun onLongPress(e: MotionEvent) {
+                if (view == null || fingers || moving) return
+                reading = true
+                parent.requestDisallowInterceptTouchEvent(true)
+                touch(second(e.x))
+            }
             override fun onDoubleTap(e: MotionEvent): Boolean { touch(null); look(null); return true }
         })
 
         @SuppressLint("ClickableViewAccessibility")
         override fun onTouchEvent(e: MotionEvent): Boolean {
             when (e.actionMasked) {
-                MotionEvent.ACTION_DOWN -> { downX = e.x; downY = e.y; fingers = false; touch(second(e.x)) }
+                MotionEvent.ACTION_DOWN -> { downX = e.x; downY = e.y; lastX = e.x; fingers = false; moving = false; reading = view == null; if (reading) touch(second(e.x)) }
                 MotionEvent.ACTION_POINTER_DOWN -> { fingers = true; parent.requestDisallowInterceptTouchEvent(true); touch(null) }
                 MotionEvent.ACTION_MOVE -> if (!fingers) {
-                    // up and down scrolls the page, to the side reads the curve
-                    if (abs(e.x - downX) > slop && abs(e.x - downX) > abs(e.y - downY)) parent.requestDisallowInterceptTouchEvent(true)
-                    touch(second(e.x))
+                    // up and down scrolls the page, to the side reads the curve, or moves it
+                    if (abs(e.x - downX) > slop && abs(e.x - downX) > abs(e.y - downY)) {
+                        parent.requestDisallowInterceptTouchEvent(true)
+                        moving = moving || !reading
+                    }
+                    if (reading) touch(second(e.x)) else if (moving) drag(e.x - lastX)
+                    if (moving || reading) lastX = e.x
                 }
                 MotionEvent.ACTION_CANCEL -> touch(null)
             }
             pinch.onTouchEvent(e)
             taps.onTouchEvent(e)
             return true
+        }
+
+        private fun drag(by: Float) {
+            val c = data() ?: return
+            val v = view ?: return
+            look(v.zoom(1f, v.from, -by / (x1 - x0) * (v.to - v.from), c.end))
         }
 
         override fun onDraw(canvas: Canvas) {
