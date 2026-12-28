@@ -6,6 +6,7 @@
 //! into `live.json` every second.
 use crate::draw::{self, Dates};
 use crate::outlook::{Known, for_phone, past};
+use crate::phone;
 use battery_core::charger::{SLOTS, State, parse};
 use battery_core::port::{Cable, Port};
 use battery_core::store::{Result, Store};
@@ -480,14 +481,22 @@ const ANSWER: Duration = Duration::from_secs(30);
 
 /// The charger for the phone.
 fn in_charger(s: &Shared, known: &mut Known) -> String {
+    let (ago, state) = heard_state(s);
+    let store = s.store();
+    refresh(s, &store, known);
+    format!("charger {}", for_phone(ago, state.as_ref(), store.open_sessions(), known))
+}
+
+/// Seconds since the charger was heard, and what it said if that was just now.
+fn heard_state(s: &Shared) -> (Option<f64>, Option<State>) {
+    let l = s.live();
+    let ago = l.at.map(|t| now() - t);
+    (ago, l.state.clone().filter(|_| ago.is_some_and(|a| a < 6.0)))
+}
+
+fn refresh(s: &Shared, store: &Store, known: &mut Known) {
     // first the version: what changes while this reads is read again the next time
     let version = s.version();
-    let (state, at) = {
-        let l = s.live();
-        (l.state.clone(), l.at)
-    };
-    let ago = at.map(|t| now() - t);
-    let store = s.store();
     if known.version != version
         && let (Ok(b), Ok(sessions), Ok(dates)) = (store.batteries(), store.sessions(None), store.setting("dates"))
     {
@@ -500,19 +509,40 @@ fn in_charger(s: &Shared, known: &mut Known) -> String {
             dates: Dates::named(&dates.unwrap_or_default()),
         };
     }
-    let state = state.filter(|_| ago.is_some_and(|a| a < 6.0));
-    format!("charger {}", for_phone(ago, state.as_ref(), store.open_sessions(), known))
 }
 
-/// The phone asks for the curves of what is in a slot: "<slot>", or "<slot> <from> <to>" for a part of them, in seconds.
+/// The phone asks for the list of batteries, from this place on.
+fn list(s: &Shared, from: &str, known: &mut Known) -> String {
+    let (_, state) = heard_state(s);
+    let store = s.store();
+    refresh(s, &store, known);
+    let places = phone::places(state.as_ref(), store.open_sessions(), &store.elsewhere(now() - 86400.0).unwrap_or_default(), known);
+    format!("list {}", phone::list(from.parse().unwrap_or(0), known, &places))
+}
+
+/// The phone asks for one battery and its charges.
+fn battery(s: &Shared, id: &str, known: &mut Known) -> String {
+    let store = s.store();
+    refresh(s, &store, known);
+    let one = known.batteries.get(id).and_then(|b| {
+        let sessions = store.sessions(Some(id)).ok()?;
+        let with = sessions.iter().find(|s| s.capacity.is_some()).and_then(|s| store.measured_with(&s.id).ok()?);
+        Some(phone::battery(b, &sessions, with, known.dates, now()))
+    });
+    format!("battery {}", one.unwrap_or(json!({})))
+}
+
+/// The phone asks for the curves of what is in a slot, or of an old charge by its id: "<slot>", or "<slot> <from> <to>" for a
+/// part of them, in seconds.
 fn curve(s: &Shared, what: &str) -> String {
     let mut words = what.split(' ');
     let slot = words.next().unwrap_or_default();
     let numbers: Vec<f64> = words.filter_map(|w| w.parse().ok()).filter(|x: &f64| x.is_finite()).collect();
     let view = if let [from, to] = numbers[..] { Some((from, to)) } else { None };
     let store = s.store();
-    let all = store.open_sessions().get(slot).and_then(|x| Some((x, store.samples(&x.id).ok()?)));
-    format!("curve {slot} {}", all.map_or(json!({}), |(x, samples)| draw::for_phone(x, &samples, view, now())))
+    let one = store.open_sessions().get(slot).cloned().or_else(|| store.sessions(None).ok()?.into_iter().find(|x| x.id == slot));
+    let all = one.and_then(|x| Some((store.samples(&x.id).ok()?, x)));
+    format!("curve {slot} {}", all.map_or(json!({}), |(samples, x)| draw::for_phone(&x, &samples, view, now())))
 }
 
 /// As long as the connection lasts: collects scans, asks for one when nobody knows what is in the charger, and tells when all
@@ -600,6 +630,10 @@ fn hold(s: &Shared, mut t: pair::Talk, key: &pair::Key) -> std::io::Result<()> {
             looking = None;
         } else if let Some(what) = m.strip_prefix("curve ") {
             t.send(&curve(s, what))?;
+        } else if let Some(from) = m.strip_prefix("list ") {
+            t.send(&list(s, from, &mut known))?;
+        } else if let Some(id) = m.strip_prefix("battery ") {
+            t.send(&battery(s, id, &mut known))?;
         } else if let Some(all) = pair::scans(&m).filter(|a| !a.is_empty()) {
             for x in &all {
                 let numbers: Vec<i64> = x.batteries.iter().map(|&n| n.into()).collect();
@@ -619,6 +653,7 @@ fn hold(s: &Shared, mut t: pair::Talk, key: &pair::Key) -> std::io::Result<()> {
 mod tests {
     use super::*;
     use battery_core::charger::pretend::packet;
+    use battery_core::store::Model;
     use std::io::{Read, Write};
 
     #[test]
@@ -730,6 +765,35 @@ mod tests {
         assert_eq!((&*slot, &all["out"], &all["v"], &all["flow"]), ("2", &json!([250]), &json!([1200]), &json!("o")));
         assert_eq!((&all["view"], &curve("2 0 60").1["view"]), (&Value::Null, &json!([0.0, 60.0])));
         assert_eq!([curve("1").1, curve("x y z").1], [json!({}), json!({})]);
+        // an old one by its id, the batteries, and one of them
+        let id = s.store().open_sessions()["2"].id.clone();
+        assert_eq!(curve(&id).1["out"], json!([250]));
+        let mut ask = |text: &str| {
+            p.say(text);
+            let word = text.split(' ').next().unwrap();
+            loop {
+                if let Some(x) = p.hear().unwrap().strip_prefix(word) {
+                    return serde_json::from_str::<Value>(x).unwrap();
+                }
+            }
+        };
+        assert_eq!(ask("list 0")["all"], json!([]));
+        {
+            let mut store = s.store();
+            let model =
+                Model { id: String::new(), vendor: "Acme".into(), name: "".into(), size: "AA".into(), tech: "NiMH".into(), rated: 1000 };
+            let model = store.save_model(&model).unwrap();
+            let one = store.add(&model, 1, 7, false, "", "torch", "").unwrap().remove(0);
+            store.assign(&id, Some(&one.id)).unwrap();
+        }
+        s.touch();
+        let all = ask("list 0");
+        let one = &all["all"][0];
+        assert_eq!((&one["no"], &one["place"]), (&json!(7), &json!("torch")));
+        assert!(one["in"].as_str().unwrap().contains("slot 2"), "{one}");
+        let one = ask(&format!("battery {}", one["id"].as_str().unwrap()));
+        assert_eq!((&one["no"], &one["charges"][0]["id"]), (&json!(7), &json!(id)));
+        assert_eq!((ask("battery x"), ask("list x")["from"].clone()), (json!({}), json!(0)));
         // one more may be on its way already
         p.say("enough");
         std::thread::sleep(Duration::from_millis(1500));

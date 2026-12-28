@@ -403,8 +403,10 @@ impl Curves {
                     wanted.set((size < last - first).then_some((a, (a + size).min(last))));
                 }
             }
-            // drag over the part that is wanted
-            if shown.response.drag_started()
+            // drag over the part that is wanted. When it is there already, a drag moves it, and Shift chooses a smaller one
+            let choosing = view.is_none() || ui.input(|i| i.modifiers.shift);
+            if choosing
+                && shown.response.drag_started()
                 && let Some(at) = ui.input(|i| i.pointer.press_origin())
             {
                 ui.data_mut(|d| d.insert_temp(from, hour(at)));
@@ -422,6 +424,18 @@ impl Curves {
                     let x = |hour: f64| shown.transform.position_from_point(&[hour, 0.0].into()).x;
                     let area = Rect::from_x_y_ranges(x(a)..=x(b), shown.transform.frame().y_range());
                     ui.painter().rect_filled(area, 0, BLUE.gamma_multiply(0.25));
+                }
+            } else if let Some((a, b)) = view {
+                if shown.response.dragged() {
+                    let by = f64::from(shown.response.drag_delta().x / shown.transform.frame().width()) * (b - a);
+                    let size = b - a;
+                    let a = (a - by).min(last - size).max(first);
+                    if by != 0.0 {
+                        wanted.set(Some((a, a + size)));
+                    }
+                }
+                if !choosing {
+                    shown.response.clone().on_hover_and_drag_cursor(egui::CursorIcon::Grab);
                 }
             }
             if shown.response.double_clicked() {
@@ -447,7 +461,11 @@ impl Curves {
             if view.is_some() && ui.button("Whole curve").clicked() {
                 wanted.set(None);
             }
-            let how = if view.is_some() { "or double click" } else { "Drag over a part of a curve to see it closely, or Ctrl + wheel." };
+            let how = if view.is_some() {
+                "or double click. Drag to move it. Shift + drag, or Ctrl + wheel, to look closer."
+            } else {
+                "Drag over a part of a curve to see it closely, or Ctrl + wheel."
+            };
             ui.label(RichText::new(how).small().color(dim(ui)));
         });
         if wanted.get() != view {

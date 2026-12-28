@@ -6,6 +6,7 @@ mod draw;
 mod forms;
 mod outlook;
 mod pages;
+mod phone;
 mod service;
 mod stickers;
 #[cfg(test)]

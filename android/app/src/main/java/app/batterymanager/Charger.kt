@@ -3,7 +3,7 @@ package app.batterymanager
 import org.json.JSONException
 import org.json.JSONObject
 
-private fun JSONObject.text(name: String) = if (isNull(name)) "" else optString(name)
+internal fun JSONObject.text(name: String) = if (isNull(name)) "" else optString(name)
 
 /** One slot as the computer shows it. It does all the calculating, so that both always say the same. */
 class Slot(j: JSONObject) {

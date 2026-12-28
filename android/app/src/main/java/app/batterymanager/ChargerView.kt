@@ -33,12 +33,7 @@ class ChargerView(context: Context, private val open: (Slot) -> Unit) : LinearLa
         addView(tip, LayoutParams(-1, -2).apply { topMargin = px(6) })
     }
 
-    private fun ink(name: String) = context.getColor(when (name) {
-        "green" -> R.color.good
-        "orange" -> R.color.orange
-        "red" -> R.color.red
-        else -> R.color.blue
-    })
+    private fun ink(name: String) = context.ink(name) ?: context.getColor(R.color.blue)
 
     fun show(s: Chargers.Shown?) {
         visibility = if (s == null) GONE else VISIBLE

@@ -231,6 +231,7 @@ fn choosing_adding_and_mistakes() {
 fn looking_closely() {
     let mut w = Window::demo("close", [1100.0, 900.0], egui::Theme::Dark);
     let id = w.app().shared.store().open_sessions()["1"].id.clone();
+    let seen = egui::Id::unique(("view", &id));
     w.app().chosen = vec![id];
     w.steps();
     assert!(w.sees("Drag over a part") && !w.sees("Whole curve"));
@@ -255,6 +256,20 @@ fn looking_closely() {
     drag(&mut w, 60.0);
     assert!(w.sees("Whole curve"));
     w.shot("near");
+    // now a drag moves it, and stops at the end of the curve
+    let view = |w: &Window| w.h.ctx.data(|d| d.get_temp::<(f64, f64)>(seen)).unwrap();
+    let before = view(&w);
+    drag(&mut w, -60.0);
+    let after = view(&w);
+    assert!(after.0 > before.0 && ((after.1 - after.0) - (before.1 - before.0)).abs() < 1e-6, "{before:?} {after:?}");
+    drag(&mut w, 60.0);
+    assert!((view(&w).0 - before.0).abs() < (before.1 - before.0) * 0.05, "{before:?} {:?}", view(&w));
+    for _ in 0..12 {
+        drag(&mut w, 300.0);
+    }
+    let start = view(&w);
+    assert!(start.0 >= 0.0 && start.0 < before.0 && ((start.1 - start.0) - (before.1 - before.0)).abs() < 1e-6, "{start:?}");
+    w.shot("moved");
     w.click("Whole curve");
     assert!(!w.sees("Whole curve"));
     // a click is not a zoom

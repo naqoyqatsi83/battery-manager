@@ -36,8 +36,9 @@ class Link private constructor(private val app: Context) : Waiting.Events {
     val chargers = Chargers({ prefs.getString("charger", "")!! }, { prefs.edit().putString("charger", it).apply() })
     /** Told when there is news from the charger. Not `watchers`: that is every two seconds. */
     var viewer: (() -> Unit)? = null
-    /** Gets the curves that were asked for: the slot, and what the computer says. */
+    /** Gets the answers to what was asked for: "list", "battery" or "curve", and what the computer says. */
     var reader: ((String, String) -> Unit)? = null
+    val batteries = Batteries({ prefs.getString("batteries", "")!! }, { prefs.edit().putString("batteries", it).apply() })
     @Volatile private var looking = false
     /** One after the other: "look" and "enough" must not overtake each other. */
     private val say = Executors.newSingleThreadExecutor()
@@ -51,6 +52,8 @@ class Link private constructor(private val app: Context) : Waiting.Events {
     private val own = "${Version.WORDS} ${app.packageManager.getPackageInfo(app.packageName, 0).versionName}"
     /** Connected computers: is their program older (-1) or newer (1) than this app? */
     private val fits = ConcurrentHashMap<String, Int>()
+    /** So many words their programs know. */
+    private val words = ConcurrentHashMap<String, Int>()
 
     @Volatile private var wifi: Network? = null
     val computer get() = here.values.distinct().joinToString("\n").ifEmpty { null }
@@ -77,6 +80,7 @@ class Link private constructor(private val app: Context) : Waiting.Events {
     fun remove(id: String) {
         computers.remove(id)
         chargers.remove(id)
+        batteries.remove(id)
         thread { waiting.hangUp(id) }
         changed()
     }
@@ -142,15 +146,22 @@ class Link private constructor(private val app: Context) : Waiting.Events {
         if (!on) chargers.keep()
     }
 
-    /** Asks the computer that shows its charger for the curves of a slot, or a part of them. The answer comes to `reader`. False: it isn't there. */
-    fun curve(slot: String, view: Curve.View?): Boolean {
-        val id = charger()?.takeIf { it.connected }?.id ?: return false
-        say.execute { waiting.tell("curve $slot" + (view?.let { " ${it.from} ${it.to}" } ?: ""), id) }
-        return true
+    /** Asks a computer; the answer comes to `reader`. `since`: the number of the words when this one was new. The text is what is wrong, or null. */
+    private fun ask(text: String, since: Int, id: String?): String? {
+        if (id == null) return Page.AWAY
+        if ((words[id] ?: 0) < since) return Page.OLDER
+        say.execute { waiting.tell(text, id) }
+        return null
     }
 
-    /** Is the program that shows its charger older than this app? */
-    fun olderCharger() = charger()?.let { fits[it.id] == -1 } ?: false
+    /** The one that shows its charger, or else any that is there: they have the same batteries if they share a folder. */
+    private fun anybody() = charger()?.takeIf { it.connected }?.id ?: here.keys.firstOrNull()
+
+    /** The curves, or a part of them, of a slot in the charger that is shown (`live`), or of an old charge by its id. */
+    fun curve(what: String, view: Curve.View?, live: Boolean) =
+        ask("curve $what" + (view?.let { " ${it.from} ${it.to}" } ?: ""), if (live) 2 else 3, if (live) charger()?.takeIf { it.connected }?.id else anybody())
+    fun list() = ask("list 0", 3, anybody())
+    fun battery(id: String) = ask("battery $id", 3, anybody())
 
     /** Main thread only. */
     fun charger() = chargers.best(here.keys, System.currentTimeMillis())
@@ -163,7 +174,7 @@ class Link private constructor(private val app: Context) : Waiting.Events {
     override fun awake() = lock.acquire(5000)
     override fun met(id: String, name: String) {
         computers.met(id, name, System.currentTimeMillis() / 1000)
-        fits.remove(id)
+        fits.remove(id); words.remove(id)
         say.execute { if (looking) waiting.tell("look", id) }
         main.post { if (waiting.connected(id)) { here[id] = name; stranger = false; changed() } }
     }
@@ -180,13 +191,19 @@ class Link private constructor(private val app: Context) : Waiting.Events {
         when (word) {
             "version" -> {
                 // nonsense is no reason to complain
+                words[id] = Version.of(rest)?.words ?: 0
                 fits[id] = Version.of(rest)?.let { theirs -> Version.of(own)?.let(theirs::compareTo) } ?: 0
                 changed()
                 return "version $own"
             }
             "ping" -> return "pong"
             "charger" -> { chargers.got(id, rest, System.currentTimeMillis()); main.post { viewer?.invoke() } }
-            "curve" -> main.post { reader?.invoke(rest.substringBefore(' '), rest.substringAfter(' ', "")) }
+            "curve", "battery" -> main.post { reader?.invoke(word, rest) }
+            "list" -> {
+                // the next part, until it is complete
+                batteries.got(id, rest, System.currentTimeMillis())?.let { return "list $it" }
+                main.post { reader?.invoke(word, "") }
+            }
             "ask" -> { asking.add(id); Notices.ask(app, id, rest.substringBefore(' '), rest.substringAfter(' ', "").split(' ').filter { it.isNotEmpty() }) }
             "clear" -> { asking.remove(id); if (asking.isEmpty()) Notices.clear(app) }
             "ready" -> Notices.ready(app, id, rest.substringBefore(' '), rest.substringAfter(' ', ""), show = !(each || steps) || id !in telling, sound)
