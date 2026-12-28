@@ -1168,7 +1168,7 @@ impl App {
     }
 }
 
-fn count(b: &Battery, n: usize) -> String {
+pub fn count(b: &Battery, n: usize) -> String {
     if b.fresh { n.to_string() } else { format!("{n}+") }
 }
 

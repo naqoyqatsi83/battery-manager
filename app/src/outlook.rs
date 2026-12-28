@@ -130,6 +130,16 @@ pub fn look(s: &Session, b: Option<&Battery>, known: Option<f64>, symbol: Option
     }
 }
 
+/// The phone has its own colors, for a light and a dark background.
+pub fn name(color: Color32) -> &'static str {
+    match color {
+        GREEN => "green",
+        ORANGE => "orange",
+        RED => "red",
+        _ => "blue",
+    }
+}
+
 /// What the phone needs to know about the batteries, read again only when something has changed.
 #[derive(Default)]
 pub struct Known {
@@ -168,7 +178,7 @@ pub fn for_phone(ago: Option<f64>, state: Option<&State>, open: &BTreeMap<String
             "place": b.map(|b| short(&b.place)).filter(|p| !p.is_empty()),
             "label": label,
             "level": (level * 100.0).round(),
-            "color": match color { GREEN => "green", ORANGE => "orange", RED => "red", _ => "blue" },
+            "color": self::name(color),
             "word": if live.is_some_and(Slot::trickle) { "full, being topped up".into() } else { word },
             "next": next,
             // a result, not a forecast: still true when nobody hears the charger any more

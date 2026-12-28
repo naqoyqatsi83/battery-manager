@@ -7,28 +7,22 @@ import android.graphics.Paint
 import android.graphics.Typeface
 import android.text.format.DateUtils
 import android.view.GestureDetector
-import android.view.Gravity
 import android.view.MotionEvent
 import android.view.ScaleGestureDetector
 import android.view.View
 import android.view.ViewConfiguration
-import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.ScrollView
-import android.widget.TextView
 import kotlin.math.abs
 
 /**
- * The curves of the battery in one slot. The computer has all points and sends some; when somebody looks closely, it is
- * asked again for that part.
+ * The curves of the battery in one slot, or of an old charge. The computer has all points and sends some; when somebody
+ * looks closely, it is asked again for that part.
  *
- * `ask`: slot and part (null: all of it). It answers with `got`, or false if the computer isn't there.
+ * `ask`: slot or charge, part (null: all of it), and if it is a slot. It answers with `got`. The text is what is wrong, or null.
  */
 @SuppressLint("SetTextI18n", "ViewConstructor")
-class CurvePage(context: Context, private val ask: (String, Curve.View?) -> Boolean, leave: () -> Unit) : LinearLayout(context) {
-    private val dp = resources.displayMetrics.density
-    private fun px(x: Int) = (x * dp).toInt()
-    private fun text(size: Float) = TextView(context).apply { textSize = size }
+class CurvePage(context: Context, private val ask: (String, Curve.View?, Boolean) -> String?, leave: () -> Unit) : Page(context) {
     private val blue = context.getColor(R.color.blue)
     private val orange = context.getColor(R.color.orange)
 
@@ -41,11 +35,12 @@ class CurvePage(context: Context, private val ask: (String, Curve.View?) -> Bool
         Plot("Current", "A", 2, true) { c -> listOf(Line("", c.amps) { i -> if (c.out(i)) orange else blue }) },
         Plot("Capacity", "mAh", 0, true) { listOf(Line("in", it.charged) { blue }, Line("out", it.discharged) { orange }) },
     )
-    private val all = Button(context).apply { isAllCaps = false; text = "Whole curve"; setOnClickListener { look(null) } }
+    private val all = button("Whole curve") { look(null) }
 
-    /** Null: the page is closed. */
-    var slot: String? = null; private set
-    private var older = false
+    /** The slot, or the id of an old charge. Null: the page is closed. */
+    var what: String? = null; private set
+    /** It is in the charger and still changes. */
+    private var live = false
     private var whole: Curve? = null
     /** The last part that was asked for. */
     private var part: Curve? = null
@@ -56,48 +51,42 @@ class CurvePage(context: Context, private val ask: (String, Curve.View?) -> Bool
     private var problem: String? = null
 
     init {
-        orientation = VERTICAL
-        isClickable = true          // nothing goes through to what is behind it
-        // the same as behind the rest of the app: some phones have another colorBackground
-        val window = context.obtainStyledAttributes(intArrayOf(android.R.attr.windowBackground))
-        background = window.getDrawable(0)
-        window.recycle()
-        visibility = GONE
         val box = LinearLayout(context).apply { orientation = VERTICAL; setPadding(px(16), px(12), px(16), px(12)) }
         box.addView(title)
         box.addView(state)
         plots.forEach { box.addView(it, LayoutParams(-1, px(168)).apply { topMargin = px(10) }) }
         box.addView(note, LayoutParams(-1, -2).apply { topMargin = px(6) })
         addView(ScrollView(context).apply { addView(box) }, LayoutParams(-1, 0, 1f))
-        addView(LinearLayout(context).apply {
-            gravity = Gravity.CENTER
-            addView(Button(context).apply { isAllCaps = false; text = "Back"; setOnClickListener { leave() } })
-            addView(all)
-        }, LayoutParams(-1, -2))
+        addView(buttons(button("Back", leave), all), LayoutParams(-1, -2))
     }
 
-    private val again = object : Runnable { override fun run() { request(); postDelayed(this, EVERY) } }
+    private val again = object : Runnable { override fun run() { request(); if (live) postDelayed(this, EVERY) } }
     private val closer = Runnable { request() }
-    private val silent = Runnable { if (whole == null) tell("The computer doesn't answer.") }
+    private val silent = Runnable { if (whole == null) tell(SILENT) }
 
-    /** `older`: the program on the computer doesn't know the question yet. */
-    fun open(s: Slot, older: Boolean) {
-        slot = s.slot
-        this.older = older
+    fun open(s: Slot) { header(s); open(s.slot, true) }
+
+    fun open(d: Details, c: Details.Charge) {
+        title.text = d.title
+        state.text = listOf(d.name, "${c.time}: ${c.how}").joinToString("\n")
+        open(c.id, false)
+    }
+
+    private fun open(what: String, live: Boolean) {
+        this.what = what
+        this.live = live
         whole = null; part = null; view = null; touched = null; problem = null
         visibility = VISIBLE
-        header(s)
         run(true)
         redraw()
     }
 
-    fun close() { slot = null; run(false); visibility = GONE }
+    fun close() { what = null; run(false); visibility = GONE }
 
     /** Only asks while somebody sees it. */
     fun run(on: Boolean) {
         listOf(again, closer, silent).forEach { removeCallbacks(it) }
-        if (!on || slot == null) return
-        if (older) return tell("The program on the computer is older than this app and can't send curves yet. Update it there.")
+        if (!on || what == null) return
         postDelayed(silent, PATIENCE)
         again.run()
     }
@@ -110,14 +99,15 @@ class CurvePage(context: Context, private val ask: (String, Curve.View?) -> Bool
     private fun tell(text: String?) { problem = text; redraw() }
 
     private fun request() {
-        val slot = slot ?: return
-        if (!ask(slot, view)) tell("The computer isn't connected.")
+        val what = what ?: return
+        ask(what, view, live)?.let { removeCallbacks(silent); tell(it) }
     }
 
-    fun got(slot: String, text: String) {
-        if (slot != this.slot) return
+    /** "<slot or charge> <numbers>" */
+    fun got(text: String) {
+        if (text.substringBefore(' ') != what) return
         removeCallbacks(silent)
-        val c = Curve.read(text) ?: return tell(if (whole == null) "There is no curve yet." else problem)
+        val c = Curve.read(text.substringAfter(' ', "")) ?: return tell(if (whole == null) if (live) "There is no curve yet." else "There is no curve of this charge." else problem)
         // another battery is in the slot now
         if (whole != null && whole?.id != c.id) { whole = null; part = null; view = null; touched = null }
         if (c.whole) whole = c else part = c
@@ -144,7 +134,8 @@ class CurvePage(context: Context, private val ask: (String, Curve.View?) -> Bool
         note.text = problem ?: when {
             c == null -> "Asking the computer ..."
             i != null -> {
-                val time = DateUtils.formatDateTime(context, System.currentTimeMillis() - (c.ago - c.at[i].toLong()) * 1000, DateUtils.FORMAT_SHOW_TIME)
+                val then = System.currentTimeMillis() - (c.ago - c.at[i].toLong()) * 1000
+                val time = DateUtils.formatDateTime(context, then, DateUtils.FORMAT_SHOW_TIME or if (DateUtils.isToday(then)) 0 else DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_ABBREV_MONTH)
                 listOf(Curve.time(c.at[i]), time, c.word(i)).filter { it.isNotEmpty() }.joinToString()
             }
             else -> "Touch a curve to read it. Two fingers zoom, a double tap shows all of it."
@@ -282,6 +273,5 @@ class CurvePage(context: Context, private val ask: (String, Curve.View?) -> Bool
     private companion object {
         /** The curves grow slowly. */
         const val EVERY = 10_000L
-        const val PATIENCE = 8_000L
     }
 }

@@ -45,6 +45,9 @@ class MainActivity : ComponentActivity() {
     private var plain = 0
     private lateinit var inside: ChargerView
     private lateinit var curves: CurvePage
+    private lateinit var list: BatteriesPage
+    private lateinit var one: BatteryPage
+    private lateinit var drawer: Button
     private lateinit var pair: Button
     private lateinit var charger: Button
     private lateinit var done: Button
@@ -68,6 +71,8 @@ class MainActivity : ComponentActivity() {
     private val reader = BarcodeReader()
     private var row = emptyList<Int>()
     private var forCharger = false
+    /** To look for a battery, not for the charger. */
+    private var finding = false
     private var camera: LifecycleCameraController? = null
     /** The camera was allowed or not; until then the wish to scan waits. */
     private var refused = false
@@ -82,11 +87,12 @@ class MainActivity : ComponentActivity() {
         fun text(size: Float) = TextView(this).apply { textSize = size; gravity = Gravity.CENTER; setPadding(space, space, space, space) }
         big = text(30f).also(box::addView)
         detail = text(18f).also(box::addView)
-        inside = ChargerView(this) { curves.open(it, link.olderCharger()); back.isEnabled = true }.also { box.addView(it, LinearLayout.LayoutParams(-1, -2)) }
+        inside = ChargerView(this) { curves.open(it); opened() }.also { box.addView(it, LinearLayout.LayoutParams(-1, -2)) }
         fun button(size: Float, action: () -> Unit) = Button(this).apply { isAllCaps = false; textSize = size; setPadding(2 * space, space, 2 * space, space); setOnClickListener { action() } }
         charger = button(22f) { scan(true) }.apply { text = "Scan the charger" }
         pair = button(16f) { if (link.paired) computers() else scan(false) }
-        box.addView(pair, LinearLayout.LayoutParams(-2, -2).apply { topMargin = space })
+        drawer = button(16f) { list.open(); opened() }.apply { text = "Batteries" }
+        box.addView(LinearLayout(this).apply { gravity = Gravity.CENTER; addView(drawer); addView(pair) }, LinearLayout.LayoutParams(-2, -2).apply { topMargin = space })
         val choices = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         fun choice(name: String, action: (Boolean) -> Unit) = CheckBox(this).apply { text = name; textSize = 16f; setOnClickListener { action(isChecked) } }.also(choices::addView)
         background = choice("Tell me what happens in the charger") { link.background = it; if (it) allowNotices(); Listener.follow(this); show() }
@@ -126,10 +132,13 @@ class MainActivity : ComponentActivity() {
             addView(charger, LinearLayout.LayoutParams(-2, -2).apply { gravity = Gravity.CENTER_HORIZONTAL; topMargin = space / 2; bottomMargin = space / 2 })
             addView(version, LinearLayout.LayoutParams(-1, -2))
         }
-        curves = CurvePage(this, link::curve, ::closed)
+        list = BatteriesPage(this, link.batteries, link::list, { one.open(it); opened() }, { scan(true, true) }, ::goBack)
+        one = BatteryPage(this, link::battery, { d, c -> curves.open(d, c); opened() }, ::goBack)
+        curves = CurvePage(this, link::curve, ::goBack)
         setContentView(FrameLayout(this).apply {
-            addView(page, FrameLayout.LayoutParams(-1, -1)); addView(curves, FrameLayout.LayoutParams(-1, -1)); addView(scanner)
-            setOnApplyWindowInsetsListener { v, i -> i.getInsets(WindowInsets.Type.systemBars()).let { v.setPadding(it.left, it.top, it.right, it.bottom) }; i }
+            listOf(page, list, one, curves).forEach { addView(it, FrameLayout.LayoutParams(-1, -1)) }
+            addView(scanner)
+            setOnApplyWindowInsetsListener { v, i -> i.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.ime()).let { v.setPadding(it.left, it.top, it.right, it.bottom) }; i }
         })
         // dark clock and symbols at the top on a light background
         val night = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
@@ -150,18 +159,35 @@ class MainActivity : ComponentActivity() {
         if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), NOTICES)
     }
 
-    private val back = object : OnBackPressedCallback(false) { override fun handleOnBackPressed() = if (scanner.visibility == View.VISIBLE) scanned() else closed() }
+    private val back = object : OnBackPressedCallback(false) { override fun handleOnBackPressed() = goBack() }
 
-    private fun closed() { curves.close(); back.isEnabled = false }
+    /** Is something over the first page? Then the back button closes that and not the app. */
+    private fun opened() { back.isEnabled = scanner.visibility == View.VISIBLE || curves.what != null || one.id != null || list.shown }
+
+    private fun goBack() {
+        when {
+            scanner.visibility == View.VISIBLE -> scanned()
+            curves.what != null -> curves.close()
+            one.id != null -> one.close()
+            else -> list.close()
+        }
+        opened()
+    }
+
+    private fun answer(word: String, text: String) = when (word) {
+        "curve" -> curves.got(text)
+        "battery" -> one.got(text)
+        else -> list.show()
+    }
 
     override fun onStart() {
         super.onStart()
         link.watchers.add(watch)
         link.viewer = ::showCharger
-        link.reader = curves::got
+        link.reader = ::answer
         link.use(this)
         link.look(true)
-        curves.run(true)
+        curves.run(true); one.run(true); list.run(true)
         inside.postDelayed(clock, 5000)
         Listener.follow(this)
         show()
@@ -171,7 +197,7 @@ class MainActivity : ComponentActivity() {
         inside.removeCallbacks(clock)
         link.viewer = null
         link.reader = null
-        curves.run(false)
+        curves.run(false); one.run(false); list.run(false)
         link.look(false)
         link.watchers.remove(watch); link.leave(this); scanned(); super.onStop()
     }
@@ -195,6 +221,8 @@ class MainActivity : ComponentActivity() {
             link.vpn -> "A VPN is on. If the computer doesn't find the phone, switch it off for a moment."
             else -> "It connects by itself when it is on and in the same network."
         }
+        drawer.visibility = if (paired) View.VISIBLE else View.GONE
+        list.connected(link.computer != null)
         charger.visibility = if (paired) View.VISIBLE else View.GONE
         background.visibility = charger.visibility
         background.isChecked = link.background
@@ -219,7 +247,7 @@ class MainActivity : ComponentActivity() {
     private fun showCharger() {
         val now = if (link.paired) link.charger() else null
         inside.show(now)
-        now?.charger?.slots?.find { it.slot == curves.slot }?.let(curves::header)
+        now?.charger?.slots?.find { it.slot == curves.what }?.let(curves::header)
         // the charger is more interesting than the connection
         big.textSize = if (now == null) 30f else 20f
         detail.textSize = if (now == null) 18f else 14f
@@ -244,10 +272,11 @@ class MainActivity : ComponentActivity() {
     }
 
     // ---- the camera: the computer's QR code, or the stickers ----
-    private fun scan(stickersToo: Boolean) {
+    private fun scan(stickersToo: Boolean, find: Boolean = false) {
         forCharger = stickersToo
+        finding = find
         if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) return requestPermissions(arrayOf(Manifest.permission.CAMERA), CAMERA)
-        hint.text = if (forCharger) OVER else "Point the camera at the code on the computer"
+        hint.text = if (finding) CLOSE else if (forCharger) OVER else "Point the camera at the code on the computer"
         row = emptyList(); marks.show(emptyList()); done.visibility = View.GONE; other.visibility = View.GONE
         scan = Scan(); val scan = scan; val stickerScan = forCharger
         reader.options = BarcodeReader.Options(formats = setOf(if (stickerScan) BarcodeReader.Format.DATA_MATRIX else BarcodeReader.Format.QR_CODE), tryHarder = true, tryRotate = true)
@@ -299,6 +328,11 @@ class MainActivity : ComponentActivity() {
     private fun seen(live: List<Sticker>, best: List<Int>, unsure: Boolean) {
         if (scanner.visibility != View.VISIBLE) return
         marks.show(live)
+        if (finding) {
+            if (live.size == 1 && live[0].number in best) found(live[0].number)
+            else hint.text = if (live.size > 1) "More than one battery. Go closer to the one you want." else CLOSE
+            return
+        }
         if (best.size > row.size) preview.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
         row = best
         done.visibility = if (row.isEmpty()) View.GONE else View.VISIBLE
@@ -310,6 +344,15 @@ class MainActivity : ComponentActivity() {
             live.isNotEmpty() -> "Hold still ..."
             else -> OVER
         }
+    }
+
+    private fun found(number: Int) {
+        preview.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
+        scanned()
+        list.find(number.toString())
+        // two computers can have given the same number to different batteries: then the list shows them
+        link.batteries.all.filter { it.no == number }.singleOrNull()?.let { one.open(it) }
+        opened()
     }
 
     private fun keep() {
@@ -326,15 +369,14 @@ class MainActivity : ComponentActivity() {
         camera = null
         preview.controller = null
         scanner.visibility = View.GONE
-        // the curves may be open behind it
-        back.isEnabled = curves.slot != null
+        opened()
     }
 
     override fun onRequestPermissionsResult(code: Int, permissions: Array<String>, results: IntArray) {
         super.onRequestPermissionsResult(code, permissions, results)
         val yes = results.firstOrNull() == PackageManager.PERMISSION_GRANTED
         when (code) {
-            CAMERA -> { refused = !yes; if (yes) scan(forCharger) else show() }
+            CAMERA -> { refused = !yes; if (yes) scan(forCharger, finding) else show() }
             LOCAL -> { link.restart(); if (link.paired && link.background) allowNotices() }
         }
     }
@@ -360,6 +402,7 @@ class MainActivity : ComponentActivity() {
         private const val CAMERA = 1
         private const val LOCAL = 2
         private const val NOTICES = 3
+        private const val CLOSE = "Point the camera at the sticker of one battery"
         private const val OVER = "Hold the phone over the charger, so that all batteries are in the picture"
         private val ORDER = listOf("1st", "2nd", "3rd", "4th", "5th", "6th")
     }

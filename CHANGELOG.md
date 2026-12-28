@@ -14,6 +14,9 @@ What is new for the people who use it. The files are on the
   ready. When the computer is gone it shows the last state, marked as old. Needs the new version on both sides (#14)
 - **Phone, curves:** a tap on a battery in the charger shows its voltage, current and capacity. Two fingers zoom, one finger
   reads the values. Needs the new version on both sides (#14)
+- **Phone, all batteries:** the list with their health, one battery with its charges, and the curves of old charges. Scanning a
+  sticker opens its battery. Only to read; the last list stays on the phone for when the computer isn't there. Needs the new
+  version on both sides (#37)
 - **Phone, several computers:** it stays connected with every paired computer, and each one can be removed (#8)
 - **Phone, every finished battery:** if wanted, it tells about each one, also with a sound (#11)
 - **Phone, every step:** if wanted, it also tells when a battery is charged and is being discharged, and what it holds as
