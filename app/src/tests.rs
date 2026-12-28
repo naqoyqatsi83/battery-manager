@@ -228,6 +228,41 @@ fn choosing_adding_and_mistakes() {
 
 /// Many types: the list uses the height of the window, and its buttons are never outside.
 #[test]
+fn looking_closely() {
+    let mut w = Window::demo("close", [1100.0, 900.0], egui::Theme::Dark);
+    let id = w.app().shared.store().open_sessions()["1"].id.clone();
+    w.app().chosen = vec![id];
+    w.steps();
+    assert!(w.sees("Drag over a part") && !w.sees("Whole curve"));
+    let from = w.h.get_by_label("Voltage, V").rect().left_bottom() + egui::vec2(120.0, 90.0);
+    let drag = |w: &mut Window, by: f32| {
+        let button =
+            |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+        w.h.event(egui::Event::PointerMoved(from));
+        w.h.run_steps(1);
+        w.h.event(button(from, true));
+        w.h.run_steps(1);
+        for part in 1..=4 {
+            w.h.event(egui::Event::PointerMoved(from + egui::vec2(by * part as f32 / 4.0, 0.0)));
+            w.h.run_steps(1);
+        }
+        if by > 40.0 {
+            w.shot("drag");
+        }
+        w.h.event(button(from + egui::vec2(by, 0.0), false));
+        w.steps();
+    };
+    drag(&mut w, 60.0);
+    assert!(w.sees("Whole curve"));
+    w.shot("near");
+    w.click("Whole curve");
+    assert!(!w.sees("Whole curve"));
+    // a click is not a zoom
+    drag(&mut w, 0.0);
+    assert!(!w.sees("Whole curve"));
+}
+
+#[test]
 fn long_lists_fit() {
     for (name, size) in [("long", [1100.0, 780.0]), ("long-small", [800.0, 520.0])] {
         let mut w = Window::demo(name, size, egui::Theme::Dark);
