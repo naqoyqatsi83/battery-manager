@@ -2,6 +2,7 @@
 use battery_core::store::{EMPTY, FIRST, Sample, Session};
 use eframe::egui::{self, Color32, CornerRadius, FontId, Pos2, Rect, RichText, Stroke, StrokeKind, Ui, Vec2, pos2, vec2};
 use egui_plot::{Line, Plot, PlotPoints, Points};
+use serde_json::{Value, json};
 
 pub const GREEN: Color32 = Color32::from_rgb(52, 178, 96);
 pub const BLUE: Color32 = Color32::from_rgb(64, 148, 232);
@@ -234,19 +235,74 @@ fn calm(all: &[Sample]) -> Vec<Sample> {
     (0..all.len()).map(one).collect()
 }
 
+/// Not more than about so many points of a curve, calm, and with its peaks.
+fn few(all: &[Sample], most: usize) -> Vec<Sample> {
+    let calm = calm(all);
+    let step = all.len().div_ceil(most).max(1);
+    // the highest and lowest points are marked with their values, so they must not be left out
+    let ends: Vec<usize> = [|x: &Sample| x.v, |x: &Sample| x.a, |x: &Sample| x.charged, |x: &Sample| x.discharged]
+        .iter()
+        .flat_map(|f| ends(calm.iter().map(f)))
+        .flatten()
+        .collect();
+    calm.into_iter().enumerate().filter(|(i, _)| i % step == 0 || i + 1 == all.len() || ends.contains(i)).map(|(_, x)| x).collect()
+}
+
+/// So many points at the start belong to an empty battery before its charge.
+fn empty_start(s: &Session, some: &[Sample]) -> usize {
+    let low = |x: &Sample| x.t < s.started + FIRST && x.v < EMPTY && x.mode == "Charging";
+    let skip = some.iter().rposition(low).map_or(0, |i| i + 1);
+    if some.get(skip).is_some_and(|x| x.v >= EMPTY) { skip } else { 0 }
+}
+
+/// The curves for the phone, all of them or only from one second to another. It takes no messages longer than 8 KB, so there
+/// are not many points, and whole numbers: mV, mA, mAh, and seconds since the start.
+pub fn for_phone(s: &Session, all: &[Sample], view: Option<(f64, f64)>, now: f64) -> Value {
+    const MOST: usize = 240;
+    let Some(last) = all.last() else { return json!({}) };
+    let part = match view {
+        None => all,
+        Some((from, to)) => {
+            let from = all.partition_point(|x| x.t < s.started + from).saturating_sub(1);
+            let to = (all.partition_point(|x| x.t <= s.started + to) + 1).min(all.len());
+            &all[from..to.max(from)]
+        }
+    };
+    // looking closely, everything as it was recorded
+    let exact = view.is_some() && part.len() <= MOST;
+    let some = if exact { part.to_vec() } else { few(part, MOST) };
+    let line = |f: fn(&Sample) -> f64| some.iter().map(|x| f(x).round() as i64).collect::<Vec<_>>();
+    // a letter for every point: is the current going into the battery, out of it, or nowhere?
+    let flow = |x: &Sample| match &*x.mode {
+        "Charging" => 'i',
+        "Discharging" => 'o',
+        _ => '-',
+    };
+    json!({
+        "id": s.id,
+        "ago": (now - s.started).round() as i64,
+        "end": (last.t - s.started).round() as i64,
+        "view": view.map(|(from, to)| [from, to]),
+        "at": some.iter().map(|x| (x.t - s.started).round() as i64).collect::<Vec<_>>(),
+        "v": line(|x| x.v * 1000.0),
+        "a": line(|x| x.a * 1000.0),
+        "in": line(|x| x.charged),
+        "out": line(|x| x.discharged),
+        "flow": some.iter().map(flow).collect::<String>(),
+        "skip": if exact { 0 } else { empty_start(s, &some) },
+    })
+}
+
 impl Lines {
-    fn new<'a>(s: &Session, some: impl Iterator<Item = &'a Sample>) -> Lines {
-        let some: Vec<&Sample> = some.collect();
+    fn new(s: &Session, some: &[Sample]) -> Lines {
         let line = |f: fn(&Sample) -> f64| some.iter().map(|x| [(x.t - s.started) / 3600.0, f(x)]).collect::<Vec<_>>();
-        let low = |x: &&Sample| x.t < s.started + FIRST && x.v < EMPTY && x.mode == "Charging";
-        let skip = some.iter().rposition(low).map_or(0, |i| i + 1);
         Lines {
             modes: some.iter().map(|x| x.mode.to_lowercase()).collect(),
             volts: line(|x| x.v),
             amps: line(|x| x.a),
             charged: line(|x| x.charged),
             discharged: line(|x| x.discharged),
-            skip: if some.get(skip).is_some_and(|x| x.v >= EMPTY) { skip } else { 0 },
+            skip: empty_start(s, some),
         }
     }
 
@@ -258,16 +314,7 @@ impl Lines {
 
 impl Curves {
     pub fn new(s: &Session, all: &[Sample]) -> Curves {
-        let calm = calm(all);
-        let step = (all.len() / 1500).max(1);
-        // the highest and lowest points are marked with their values, so they must not be left out
-        let ends: Vec<usize> = [|x: &Sample| x.v, |x: &Sample| x.a, |x: &Sample| x.charged, |x: &Sample| x.discharged]
-            .iter()
-            .flat_map(|f| ends(calm.iter().map(f)))
-            .flatten()
-            .collect();
-        let some = calm.iter().enumerate().filter(|(i, _)| i % step == 0 || i + 1 == all.len() || ends.contains(i)).map(|(_, x)| x);
-        Curves { session: s.id.clone(), seen: s.seen, started: s.started, whole: Lines::new(s, some), exact: Lines::new(s, all.iter()) }
+        Curves { session: s.id.clone(), seen: s.seen, started: s.started, whole: Lines::new(s, &few(all, 1500)), exact: Lines::new(s, all) }
     }
 
     /// The lines for these hours, and which points of them.
@@ -644,14 +691,8 @@ mod tests {
         assert!(parts(&[]).is_empty());
     }
 
-    #[test]
-    fn a_long_curve_keeps_its_peaks() {
-        let sample = |i: usize| {
-            let v = [1.3, 1.9, 0.8][usize::from(i == 4321) + 2 * usize::from(i == 7777)];
-            Sample { t: i as f64 * 10.0, v, a: 0.5, charged: i as f64, discharged: 0.0, mode: "Charging".into(), temperature: None }
-        };
-        let all: Vec<Sample> = (0..9000).map(sample).collect();
-        let s = Session {
+    fn session() -> Session {
+        Session {
             id: "x".into(),
             device: String::new(),
             slot: "1".into(),
@@ -668,7 +709,17 @@ mod tests {
             capacity: None,
             error: false,
             empty: false,
+        }
+    }
+
+    #[test]
+    fn a_long_curve_keeps_its_peaks() {
+        let sample = |i: usize| {
+            let v = [1.3, 1.9, 0.8][usize::from(i == 4321) + 2 * usize::from(i == 7777)];
+            Sample { t: i as f64 * 10.0, v, a: 0.5, charged: i as f64, discharged: 0.0, mode: "Charging".into(), temperature: None }
         };
+        let all: Vec<Sample> = (0..9000).map(sample).collect();
+        let s = session();
         // a zigzag becomes its middle, a single peak and the change of direction stay
         let some = |amps: &[f64]| -> Vec<Sample> {
             let mode = |i| if i < 8 { "Charging" } else { "Discharging" }.to_string();
@@ -686,6 +737,46 @@ mod tests {
         let c = Curves::new(&s, &all);
         assert!(c.whole.volts.len() < 1600);
         assert_eq!(extremes(&c.whole.volts, 1).into_iter().map(|x| x.1).collect::<Vec<_>>(), ["1.9", "0.8"]);
+    }
+
+    #[test]
+    fn curves_for_the_phone() {
+        // a day and a half, with a zigzag at the start
+        let sample = |i: usize| Sample {
+            t: 5000.0 + i as f64 * 6.0,
+            v: if i < 5 {
+                0.004
+            } else if i == 7777 {
+                1.5432
+            } else {
+                1.3
+            },
+            a: if i < 40 && i.is_multiple_of(2) { 0.8 } else { 1.0 },
+            charged: i as f64,
+            discharged: 2222.4,
+            mode: if i < 9000 { "Charging" } else { "Discharging" }.into(),
+            temperature: None,
+        };
+        let all: Vec<Sample> = (0..20000).map(sample).collect();
+        let s = Session { started: 5000.0, ..session() };
+        let numbers =
+            |v: &serde_json::Value, name: &str| v[name].as_array().unwrap().iter().map(|x| x.as_i64().unwrap()).collect::<Vec<_>>();
+        let v = super::for_phone(&s, &all, None, 130_000.0);
+        assert!(v.to_string().len() < 8000, "{}", v.to_string().len());
+        let points = numbers(&v, "at").len();
+        assert!((200..260).contains(&points));
+        for name in ["v", "a", "in", "out"] {
+            assert_eq!(numbers(&v, name).len(), points, "{name}");
+        }
+        assert_eq!((v["flow"].as_str().unwrap().len(), v["flow"].as_str().unwrap().matches("io").count()), (points, 1));
+        assert_eq!((numbers(&v, "v").into_iter().max(), v["end"].as_i64(), v["ago"].as_i64()), (Some(1543), Some(119_994), Some(125_000)));
+        assert!(v["skip"].as_u64().unwrap() > 0 && numbers(&v, "a").into_iter().skip(1).all(|a| a >= 900));
+        // five minutes: every point, as it was, and one more behind
+        let v = super::for_phone(&s, &all, Some((0.0, 300.0)), 130_000.0);
+        assert_eq!((numbers(&v, "at").len(), &numbers(&v, "a")[..4], v["skip"].as_u64()), (52, &[800, 1000, 800, 1000][..], Some(0)));
+        // nonsense and nothing
+        assert!(super::for_phone(&s, &all, Some((9e9, -1.0)), 0.0)["at"].as_array().unwrap().len() < 3);
+        assert_eq!(super::for_phone(&s, &[], None, 0.0), serde_json::json!({}));
     }
 
     #[test]

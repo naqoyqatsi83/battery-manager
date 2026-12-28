@@ -36,6 +36,8 @@ class Link private constructor(private val app: Context) : Waiting.Events {
     val chargers = Chargers({ prefs.getString("charger", "")!! }, { prefs.edit().putString("charger", it).apply() })
     /** Told when there is news from the charger. Not `watchers`: that is every two seconds. */
     var viewer: (() -> Unit)? = null
+    /** Gets the curves that were asked for: the slot, and what the computer says. */
+    var reader: ((String, String) -> Unit)? = null
     @Volatile private var looking = false
     /** One after the other: "look" and "enough" must not overtake each other. */
     private val say = Executors.newSingleThreadExecutor()
@@ -140,6 +142,16 @@ class Link private constructor(private val app: Context) : Waiting.Events {
         if (!on) chargers.keep()
     }
 
+    /** Asks the computer that shows its charger for the curves of a slot, or a part of them. The answer comes to `reader`. False: it isn't there. */
+    fun curve(slot: String, view: Curve.View?): Boolean {
+        val id = charger()?.takeIf { it.connected }?.id ?: return false
+        say.execute { waiting.tell("curve $slot" + (view?.let { " ${it.from} ${it.to}" } ?: ""), id) }
+        return true
+    }
+
+    /** Is the program that shows its charger older than this app? */
+    fun olderCharger() = charger()?.let { fits[it.id] == -1 } ?: false
+
     /** Main thread only. */
     fun charger() = chargers.best(here.keys, System.currentTimeMillis())
 
@@ -174,6 +186,7 @@ class Link private constructor(private val app: Context) : Waiting.Events {
             }
             "ping" -> return "pong"
             "charger" -> { chargers.got(id, rest, System.currentTimeMillis()); main.post { viewer?.invoke() } }
+            "curve" -> main.post { reader?.invoke(rest.substringBefore(' '), rest.substringAfter(' ', "")) }
             "ask" -> { asking.add(id); Notices.ask(app, id, rest.substringBefore(' '), rest.substringAfter(' ', "").split(' ').filter { it.isNotEmpty() }) }
             "clear" -> { asking.remove(id); if (asking.isEmpty()) Notices.clear(app) }
             "ready" -> Notices.ready(app, id, rest.substringBefore(' '), rest.substringAfter(' ', ""), show = !(each || steps) || id !in telling, sound)
