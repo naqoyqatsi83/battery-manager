@@ -1,5 +1,5 @@
 //! Colors, batteries and curves.
-use battery_core::store::{Sample, Session};
+use battery_core::store::{EMPTY, FIRST, Sample, Session};
 use eframe::egui::{self, Color32, CornerRadius, FontId, Pos2, Rect, RichText, Stroke, StrokeKind, Ui, Vec2, pos2, vec2};
 use egui_plot::{Line, Plot, PlotPoints, Points};
 
@@ -184,46 +184,104 @@ pub fn duration(minutes: i64) -> String {
 }
 
 /// Title with unit and digits, the colored words beside it, and the lines with name and the color of every point.
-type One<'a> = (&'a str, &'a str, usize, Vec<(&'a str, Color32)>, Vec<(&'a str, &'a Vec<[f64; 2]>, &'a [Color32])>);
+type One<'a> = (&'a str, &'a str, usize, Vec<(&'a str, Color32)>, Vec<(&'a str, &'a [[f64; 2]], &'a [Color32])>);
 
 /// The curves of one charge.
 pub struct Curves {
     pub session: String,
+    /// The time of the last packet that is in them.
     pub seen: f64,
     started: f64,
+    /// To look at all of it: not too many points, and calm.
+    whole: Lines,
+    /// To look closely: everything that was recorded, as it was.
+    exact: Lines,
+}
+
+/// Every line has a point for every moment.
+struct Lines {
     modes: Vec<String>,
     volts: Vec<[f64; 2]>,
     amps: Vec<[f64; 2]>,
     charged: Vec<[f64; 2]>,
     discharged: Vec<[f64; 2]>,
+    /// So many points at the start belong to an empty battery before its charge. They would squeeze the rest of the voltage
+    /// into a flat line, so they are only told in words.
+    skip: usize,
 }
 
-impl Curves {
-    pub fn new(s: &Session, all: &[Sample]) -> Curves {
-        let step = (all.len() / 1500).max(1);
-        // the highest and lowest points are marked with their values, so they must not be left out
-        let ends: Vec<usize> = [|x: &Sample| x.v, |x: &Sample| x.a, |x: &Sample| x.charged, |x: &Sample| x.discharged]
-            .iter()
-            .flat_map(|f| ends(all.iter().map(f)))
-            .flatten()
-            .collect();
-        let some: Vec<&Sample> =
-            all.iter().enumerate().filter(|(i, _)| i % step == 0 || i + 1 == all.len() || ends.contains(i)).map(|(_, x)| x).collect();
+/// With fewer recorded points in view than this there is room for all of them.
+const CLOSE: usize = 200;
+/// Nobody needs to see less than half a minute, in hours.
+const SHORTEST: f64 = 0.5 / 60.0;
+
+/// In its first minutes the charger often says a lower and a higher current in turn, with every packet. The mAh it counts fit
+/// the middle of both, and drawn as they are they make a solid area. A single peak stays.
+fn calm(all: &[Sample]) -> Vec<Sample> {
+    let near = |a: &Sample, b: &Sample| a.mode == b.mode && b.t - a.t < 60.0;
+    let turns = |i: usize| {
+        i > 0 && i + 1 < all.len() && near(&all[i - 1], &all[i]) && near(&all[i], &all[i + 1]) && {
+            (all[i].a - all[i - 1].a) * (all[i].a - all[i + 1].a) > 0.0
+        }
+    };
+    let one = |i: usize| {
+        let mut x = all[i].clone();
+        if turns(i) && (turns(i - 1) || turns(i + 1)) {
+            x.a = (all[i - 1].a + 2.0 * all[i].a + all[i + 1].a) / 4.0;
+        }
+        x
+    };
+    (0..all.len()).map(one).collect()
+}
+
+impl Lines {
+    fn new<'a>(s: &Session, some: impl Iterator<Item = &'a Sample>) -> Lines {
+        let some: Vec<&Sample> = some.collect();
         let line = |f: fn(&Sample) -> f64| some.iter().map(|x| [(x.t - s.started) / 3600.0, f(x)]).collect::<Vec<_>>();
-        Curves {
-            session: s.id.clone(),
-            seen: s.seen,
-            started: s.started,
+        let low = |x: &&Sample| x.t < s.started + FIRST && x.v < EMPTY && x.mode == "Charging";
+        let skip = some.iter().rposition(low).map_or(0, |i| i + 1);
+        Lines {
             modes: some.iter().map(|x| x.mode.to_lowercase()).collect(),
             volts: line(|x| x.v),
             amps: line(|x| x.a),
             charged: line(|x| x.charged),
             discharged: line(|x| x.discharged),
+            skip: if some.get(skip).is_some_and(|x| x.v >= EMPTY) { skip } else { 0 },
         }
     }
 
+    /// The points from one hour to another.
+    fn between(&self, (from, to): (f64, f64)) -> std::ops::Range<usize> {
+        self.volts.partition_point(|p| p[0] < from)..self.volts.partition_point(|p| p[0] <= to)
+    }
+}
+
+impl Curves {
+    pub fn new(s: &Session, all: &[Sample]) -> Curves {
+        let calm = calm(all);
+        let step = (all.len() / 1500).max(1);
+        // the highest and lowest points are marked with their values, so they must not be left out
+        let ends: Vec<usize> = [|x: &Sample| x.v, |x: &Sample| x.a, |x: &Sample| x.charged, |x: &Sample| x.discharged]
+            .iter()
+            .flat_map(|f| ends(calm.iter().map(f)))
+            .flatten()
+            .collect();
+        let some = calm.iter().enumerate().filter(|(i, _)| i % step == 0 || i + 1 == all.len() || ends.contains(i)).map(|(_, x)| x);
+        Curves { session: s.id.clone(), seen: s.seen, started: s.started, whole: Lines::new(s, some), exact: Lines::new(s, all.iter()) }
+    }
+
+    /// The lines for these hours, and which points of them.
+    fn lines(&self, view: Option<(f64, f64)>) -> (&Lines, std::ops::Range<usize>) {
+        let Some(view) = view else { return (&self.whole, 0..self.whole.volts.len()) };
+        let close = self.exact.between(view).len() < CLOSE;
+        let lines = if close { &self.exact } else { &self.whole };
+        let part = lines.between(view);
+        // one more at both ends, so that the line doesn't end before the edge
+        (lines, part.start.saturating_sub(1)..(part.end + 1).min(lines.volts.len()))
+    }
+
     pub fn show(&self, ui: &mut Ui, dates: Dates) {
-        if self.volts.len() < 2 {
+        if self.whole.volts.len() < 2 {
             ui.label(RichText::new("The curves start in a few seconds.").color(dim(ui)));
             return;
         }
@@ -232,15 +290,32 @@ impl Curves {
         let id = egui::Id::unique(("moment", &self.session));
         let moment: Option<f64> = ui.data(|d| d.get_temp(id));
         let hovered = std::cell::Cell::new(None);
+        // the hours in view, the same in all three; none: all of them
+        let (seen, from) = (egui::Id::unique(("view", &self.session)), egui::Id::unique(("from", &self.session)));
+        let view: Option<(f64, f64)> = ui.data(|d| d.get_temp(seen));
+        let wanted = std::cell::Cell::new(view);
+        let (l, part) = self.lines(view);
+        // looking closely, nothing is left out
+        let skip = if std::ptr::eq(l, &self.exact) { 0 } else { l.skip.saturating_sub(part.start) };
+        let (first, last) = (l.volts[0][0], l.volts[l.volts.len() - 1][0]);
         // the current has the colors of the capacity: into the battery, or out of it
-        let flow: Vec<Color32> = self.modes.iter().map(|m| if m == "discharging" { ORANGE } else { BLUE }).collect();
+        let flow: Vec<Color32> = l.modes[part.clone()].iter().map(|m| if m == "discharging" { ORANGE } else { BLUE }).collect();
         let (blue, orange) = (vec![BLUE; flow.len()], vec![ORANGE; flow.len()]);
         let words = [("in", BLUE), ("out", ORANGE)];
         let flows = words.into_iter().filter(|w| flow.contains(&w.1)).collect();
+        let low = l.volts[..l.skip].iter().map(|p| p[1]).fold(f64::MAX, f64::min);
+        let start = format!("from {low:.2} V at the start");
+        let start = if skip > 0 { vec![(&*start, BLUE)] } else { vec![] };
         let plots: [One; 3] = [
-            ("Voltage", "V", 3, vec![], vec![("", &self.volts, &blue)]),
-            ("Current", "A", 2, flows, vec![("", &self.amps, &flow)]),
-            ("Capacity", "mAh", 0, words.to_vec(), vec![("in", &self.charged, &blue), ("out", &self.discharged, &orange)]),
+            ("Voltage", "V", 3, start, vec![("", &l.volts[part.clone()], &blue)]),
+            ("Current", "A", 2, flows, vec![("", &l.amps[part.clone()], &flow)]),
+            (
+                "Capacity",
+                "mAh",
+                0,
+                words.to_vec(),
+                vec![("in", &l.charged[part.clone()], &blue), ("out", &l.discharged[part.clone()], &orange)],
+            ),
         ];
         let one = |ui: &mut Ui, (title, unit, digits, words, lines): &One| {
             ui.horizontal(|ui| {
@@ -250,31 +325,68 @@ impl Curves {
                 }
             });
             let from_zero = *unit != "V";
-            let all = || lines.iter().flat_map(|l| l.1.iter().map(|p| p[1]));
+            let skip = if from_zero { 0 } else { skip };
+            let all = || lines.iter().flat_map(|l| l.1[skip..].iter().map(|p| p[1]));
             let (low, high) = (all().fold(f64::MAX, f64::min), all().fold(f64::MIN, f64::max));
-            let mut empty = plot(ui, (title, &self.session), from_zero, hours).include_y(room(low, high, from_zero));
+            let mut empty = plot(ui, (title, &self.session), from_zero, hours).x_grid_spacer(moments).include_y(room(low, high, from_zero));
             if !from_zero {
                 empty = empty.include_y(room(high, low, false));
             }
+            let edge = (last - first) * 0.04;
+            let (left, right) = view.unwrap_or((first - edge, last + edge));
             let shown = empty.show(ui, |p| {
+                p.set_plot_bounds_x(left..=right);
                 for (name, points, colors) in lines {
-                    for (part, color) in parts(colors) {
-                        p.line(Line::new(*name, PlotPoints::from(points[part].to_vec())).color(color).width(2.0));
+                    for (part, color) in parts(&colors[skip..]) {
+                        p.line(Line::new(*name, PlotPoints::from(points[skip..][part].to_vec())).color(color).width(2.0));
                     }
                 }
             });
-            let points: Vec<_> = lines.iter().map(|(_, points, colors)| (points.as_slice(), *colors)).collect();
+            let points: Vec<_> = lines.iter().map(|(_, points, colors)| (&points[skip..], &colors[skip..])).collect();
             marks(ui, &shown.transform, &points, *digits);
+            let hour = |at: Pos2| shown.transform.value_from_position(at).x.clamp(first, last);
             if let Some(at) = shown.response.hover_pos() {
-                hovered.set(Some(shown.transform.value_from_position(at).x));
+                hovered.set(Some(hour(at)));
+                // with Ctrl; the wheel alone scrolls the page
+                let zoom = f64::from(ui.input(|i| i.zoom_delta()));
+                if zoom != 1.0 {
+                    let (a, b) = view.unwrap_or((first, last));
+                    let (at, size) = (hour(at), ((b - a) / zoom).max(SHORTEST));
+                    let a = (at - (at - a) * size / (b - a)).max(first);
+                    wanted.set((size < last - first).then_some((a, (a + size).min(last))));
+                }
             }
-            if let Some(i) = moment.and_then(|x| nearest(&self.volts, x)) {
+            // drag over the part that is wanted
+            if shown.response.drag_started()
+                && let Some(at) = ui.input(|i| i.pointer.press_origin())
+            {
+                ui.data_mut(|d| d.insert_temp(from, hour(at)));
+            }
+            if let Some(at) = shown.response.interact_pointer_pos()
+                && let Some(a) = ui.data(|d| d.get_temp::<f64>(from))
+            {
+                let (a, b) = (a.min(hour(at)), a.max(hour(at)));
+                if shown.response.drag_stopped() {
+                    ui.data_mut(|d| d.remove::<f64>(from));
+                    if b - a >= SHORTEST {
+                        wanted.set(Some((a, b)));
+                    }
+                } else if shown.response.dragged() {
+                    let x = |hour: f64| shown.transform.position_from_point(&[hour, 0.0].into()).x;
+                    let area = Rect::from_x_y_ranges(x(a)..=x(b), shown.transform.frame().y_range());
+                    ui.painter().rect_filled(area, 0, BLUE.gamma_multiply(0.25));
+                }
+            }
+            if shown.response.double_clicked() {
+                wanted.set(None);
+            }
+            if let Some(i) = moment.and_then(|x| nearest(&l.volts[part.clone()], x)) {
                 let values = lines
                     .iter()
                     .map(|(name, points, colors)| (points[i], format!("{:.digits$} {unit} {name}", points[i][1]), colors[i]))
                     .collect::<Vec<_>>();
-                let hour = self.volts[i][0];
-                let when = format!("{}, {}\n{}", hours(hour), dates.moment(self.started + hour * 3600.0), self.modes[i]);
+                let hour = l.volts[part.start + i][0];
+                let when = format!("{}, {}\n{}", hours(hour), dates.moment(self.started + hour * 3600.0), l.modes[part.start + i]);
                 probe(ui, &shown.transform, &values, &when);
             }
         };
@@ -282,6 +394,21 @@ impl Curves {
             ui.columns(3, |c| plots.iter().zip(c).for_each(|(p, ui)| one(ui, p)));
         } else {
             plots.iter().for_each(|p| one(ui, p));
+        }
+        ui.horizontal(|ui| {
+            ui.set_min_height(30.0);
+            if view.is_some() && ui.button("Whole curve").clicked() {
+                wanted.set(None);
+            }
+            let how = if view.is_some() { "or double click" } else { "Drag over a part of a curve to see it closely, or Ctrl + wheel." };
+            ui.label(RichText::new(how).small().color(dim(ui)));
+        });
+        if wanted.get() != view {
+            ui.data_mut(|d| match wanted.get() {
+                Some(x) => drop(d.insert_temp(seen, x)),
+                None => d.remove::<(f64, f64)>(seen),
+            });
+            ui.ctx().request_repaint();
         }
         if hovered.get() != moment {
             ui.data_mut(|d| match hovered.get() {
@@ -363,8 +490,26 @@ fn marks(ui: &Ui, t: &egui_plot::PlotTransform, lines: &[(&[[f64; 2]], &[Color32
 }
 
 fn hours(x: f64) -> String {
-    let m = (x * 60.0).round() as i64;
-    format!("{}:{:02} h", m / 60, m % 60)
+    let s = (x * 3600.0).round() as i64;
+    let (h, m, s) = (s / 3600, s / 60 % 60, s % 60);
+    if s == 0 { format!("{h}:{m:02} h") } else { format!("{h}:{m:02}:{s:02}") }
+}
+
+/// The lines of the grid at round times. Its own ones are at tenths of an hour, which is odd when looking closely.
+fn moments(grid: egui_plot::GridInput) -> Vec<egui_plot::GridMark> {
+    const STEPS: [i64; 8] = [10, 60, 300, 900, 3600, 4 * 3600, 12 * 3600, 48 * 3600];
+    let finest = STEPS.iter().position(|s| *s as f64 / 3600.0 >= grid.base_step_size).unwrap_or(STEPS.len() - 1);
+    let step = STEPS[finest];
+    let (from, to) = grid.bounds;
+    let count = |hour: f64| (hour * 3600.0 / step as f64) as i64;
+    (count(from) - 1..=count(to) + 1)
+        .map(|n| n * step)
+        .filter(|t| (from..=to).contains(&(*t as f64 / 3600.0)))
+        .map(|t| {
+            let size = STEPS[finest..].iter().take_while(|s| t % **s == 0).last().unwrap_or(&step);
+            egui_plot::GridMark { value: t as f64 / 3600.0, step_size: *size as f64 / 3600.0 }
+        })
+        .collect()
 }
 
 /// The point next to `x`; none if there are none.
@@ -411,6 +556,7 @@ fn plot<'a>(ui: &Ui, id: impl std::hash::Hash + std::fmt::Debug, from_zero: bool
         .allow_zoom(false)
         .allow_scroll(false)
         .allow_boxed_zoom(false)
+        .allow_double_click_reset(false)
         .show_background(false)
         // the same room for the numbers in every plot, or the curves jump from one battery to the next
         .y_axis_min_width(46.0)
@@ -462,7 +608,7 @@ pub fn qr(ui: &mut Ui, text: &str, size: f32) {
 
 #[cfg(test)]
 mod tests {
-    use super::{BLUE, Curves, Dates, ORANGE, extremes, nearest, parts};
+    use super::{BLUE, Curves, Dates, ORANGE, calm, extremes, nearest, parts};
     use battery_core::store::{Sample, Session};
     use chrono::TimeZone;
 
@@ -521,10 +667,37 @@ mod tests {
             discharged: 0.0,
             capacity: None,
             error: false,
+            empty: false,
         };
+        // a zigzag becomes its middle, a single peak and the change of direction stay
+        let some = |amps: &[f64]| -> Vec<Sample> {
+            let mode = |i| if i < 8 { "Charging" } else { "Discharging" }.to_string();
+            amps.iter().enumerate().map(|(i, a)| Sample { t: i as f64 * 6.0, a: *a, mode: mode(i), ..sample(i) }).collect()
+        };
+        let amps = |all: &[f64]| calm(&some(all)).iter().map(|x| (x.a * 100.0).round() as i64).collect::<Vec<_>>();
+        assert_eq!(amps(&[1.0, 0.8, 1.0, 0.8, 1.0, 1.0, 1.0, 1.0, 0.0, 0.3]), [100, 90, 90, 90, 100, 100, 100, 100, 0, 30]);
+        assert_eq!(amps(&[1.0, 1.0, 0.5, 1.0, 1.0]), [100, 100, 50, 100, 100]);
+        // an empty battery: the start isn't in the curve of the voltage; one that stays low is
+        let volts = |v: &[f64]| {
+            let all: Vec<Sample> = some(&vec![1.0; v.len()]).into_iter().zip(v).map(|(x, v)| Sample { v: *v, ..x }).collect();
+            Curves::new(&s, &all).whole.skip
+        };
+        assert_eq!([volts(&[1.2, 0.4, 0.4, 1.3, 1.4]), volts(&[1.2, 1.3]), volts(&[0.4, 0.5])], [3, 0, 0]);
         let c = Curves::new(&s, &all);
-        assert!(c.volts.len() < 1600);
-        assert_eq!(extremes(&c.volts, 1).into_iter().map(|x| x.1).collect::<Vec<_>>(), ["1.9", "0.8"]);
+        assert!(c.whole.volts.len() < 1600);
+        assert_eq!(extremes(&c.whole.volts, 1).into_iter().map(|x| x.1).collect::<Vec<_>>(), ["1.9", "0.8"]);
+    }
+
+    #[test]
+    fn times_on_the_grid() {
+        assert_eq!([0.0, 1.5, 0.0125].map(super::hours), ["0:00 h", "1:30 h", "0:00:45"]);
+        // 15 minutes in view: every minute, stronger every five
+        let all = super::moments(egui_plot::GridInput { bounds: (1.0, 1.25), base_step_size: 0.012 });
+        assert_eq!(all.len(), 16);
+        let size = |i: usize| (all[i].step_size * 3600.0).round();
+        assert_eq!([0, 1, 5, 15].map(size), [3600.0, 60.0, 300.0, 900.0]);
+        let long = super::moments(egui_plot::GridInput { bounds: (0.0, 5000.0), base_step_size: 300.0 });
+        assert!(long.len() < 200);
     }
 
     #[test]

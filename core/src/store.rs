@@ -99,7 +99,14 @@ pub struct Session {
     /// Only from a full discharge after a full charge.
     pub capacity: Option<f64>,
     pub error: bool,
+    /// The battery was empty when its charge began, so all that is in it was counted. Seen in the curve, not stored.
+    pub empty: bool,
 }
+
+/// Below this a round battery is empty: the charger's own limit. It measures without current first, and only about once a
+/// minute, so an empty one is below it in the first minutes of its charge.
+pub const EMPTY: f64 = 0.9;
+pub const FIRST: f64 = 300.0;
 
 impl Session {
     /// Was this a charge that wears a battery with this capacity? A minute for a test, or topping up a full one, is not.
@@ -173,11 +180,14 @@ fn session(r: &Row) -> rusqlite::Result<Session> {
         discharged: r.get("discharged")?,
         capacity: r.get("capacity")?,
         error: r.get("error")?,
+        empty: r.get("empty")?,
     })
 }
 
-const SESSIONS: &str =
-    "SELECT s.*, f.value battery FROM session s LEFT JOIN fact f ON f.kind='session' AND f.id=s.id AND f.field='battery'";
+/// With the same numbers as `EMPTY` and `FIRST`.
+const SESSIONS: &str = "SELECT s.*, f.value battery, EXISTS(SELECT 1 FROM sample x WHERE x.session=s.id AND x.t<s.started+300
+     AND x.v<0.9 AND x.mode='Charging') empty
+     FROM session s LEFT JOIN fact f ON f.kind='session' AND f.id=s.id AND f.field='battery'";
 
 const SAMPLES: &str = "SELECT x.*, h.value temperature FROM sample x LEFT JOIN heat h ON h.session=x.session AND h.t=x.t";
 
@@ -851,6 +861,7 @@ impl Store {
                 discharged: 0.0,
                 capacity: None,
                 error: false,
+                empty: false,
             };
             self.db.execute(
                 "INSERT INTO session VALUES(?,?,?,?,?,NULL,?,NULL,?,?,0,0,NULL,0,NULL)",
@@ -880,6 +891,7 @@ impl Store {
             }
         }
         cur.error |= s.refused();
+        cur.empty |= s.mode == "Charging" && s.volts < EMPTY && t - cur.started < FIRST;
         // the charger clears both numbers when a new cycle starts; keep the last real ones
         if s.charged > 0.0 {
             cur.charged = s.charged;

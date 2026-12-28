@@ -110,16 +110,22 @@ pub fn before(s: &Session, past: &Past, dates: Dates) -> Option<String> {
 
 /// How full to draw it, its color, which way it moves, and the word for it. The charger's own estimate counts, in its
 /// coarse steps; what went in or out makes the steps between. Without it only that is known, and a battery that was half
-/// full when it was put in looks too empty.
+/// full when it was put in looks too empty. Unless it is known that it was empty.
 pub fn look(s: &Session, b: Option<&Battery>, known: Option<f64>, symbol: Option<f64>) -> (f32, Color32, f32, String) {
-    let capacity = known.or(b.map(|b| b.model.rated as f64)).unwrap_or(2000.0);
+    let label = b.map(|b| b.model.rated as f64);
+    let capacity = known.or(label).unwrap_or(2000.0);
     let level = |counted: f64| estimate(counted, symbol).clamp(0.05, 0.97) as f32;
     match &*s.mode {
         "Ready" if s.program.as_deref() == Some("Discharge") => (0.06, ORANGE, 0.0, "empty".into()),
         "Ready" => (1.0, GREEN, 0.0, "full".into()),
         "Discharging" => (level(1.0 - s.discharged / capacity), ORANGE, -1.0, "discharging".into()),
         "Error" => (0.0, RED, 0.0, "refused".into()),
-        "Charging" => (level(s.charged / (capacity * LOSS)), BLUE, 1.0, "charging".into()),
+        "Charging" => {
+            let counted = s.charged / (known.or(label.map(|l| l * USUAL)).unwrap_or(2000.0) * LOSS);
+            // it began empty, or was just discharged: then counting knows better than the charger's coarse steps
+            let level = if s.empty || s.capacity.is_some() { counted.clamp(0.05, 0.97) as f32 } else { level(counted) };
+            (level, BLUE, 1.0, "charging".into())
+        }
         _ => (0.05, BLUE, 0.0, "waiting".into()),
     }
 }
@@ -192,6 +198,31 @@ mod tests {
         assert!((estimate(0.05, Some(0.8)) - 0.7).abs() < 1e-9);
         assert!((estimate(0.99, Some(0.8)) - 0.9).abs() < 1e-9);
         assert_eq!((estimate(0.83, Some(0.8)), estimate(0.3, None)), (0.83, 0.3));
+    }
+
+    #[test]
+    fn the_same_charge_looks_the_same() {
+        let mut s = Store::in_memory().unwrap();
+        let model =
+            Model { id: String::new(), vendor: "Acme".into(), name: "".into(), size: "AA".into(), tech: "NiMH".into(), rated: 2600 };
+        let model = s.save_model(&model).unwrap();
+        s.add(&model, 1, 1, false, "", "", "").unwrap();
+        let b = s.batteries().unwrap().remove(0);
+        // two empty ones, and one that nobody knows
+        let packet = |minutes, volts: [f64; 3], mah| {
+            let slot = |i: usize| (["1", "2", "3"][i], true, "Cycle", "Charging", minutes, volts[i], 1.0, mah, 0.0);
+            parse(&packet(&[slot(0), slot(1), slot(2)])).unwrap()
+        };
+        s.packet(1000.0, &packet(0, [0.004, 0.444, 1.2], 0.0)).unwrap();
+        s.packet(1005.0, &packet(0, [1.3; 3], 1600.0)).unwrap();
+        let level = |slot: &str, symbol| look(&s.open_sessions()[slot], Some(&b), None, Some(symbol)).0;
+        assert_eq!(level("1", 0.8), level("2", 0.6));
+        assert!((level("1", 0.8) - 0.687).abs() < 0.001);
+        assert!((level("3", 0.2) - 0.3).abs() < 0.001);
+        // after a new start of the program, too
+        let mut again: Vec<_> = s.sessions(None).unwrap().into_iter().map(|x| (x.slot, x.empty)).collect();
+        again.sort();
+        assert_eq!(again, [("1".into(), true), ("2".into(), true), ("3".into(), false)]);
     }
 
     #[test]
