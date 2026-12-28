@@ -616,6 +616,7 @@ impl App {
             ui.label(RichText::new(text).color(dim(ui)));
             return;
         }
+        self.together(ui, &seen);
         let mut charges = std::collections::HashMap::<&str, (usize, f64)>::new();
         for s in &self.data.sessions {
             if let Some(b) = self.data.battery(s.battery.as_deref()) {
@@ -640,6 +641,8 @@ impl App {
             }
         });
         let (mut go, mut charger) = (None, None);
+        // the row whose box was clicked, or that was clicked with Ctrl or Shift
+        let mut tick = None;
         let mut title = None;
         let mut own = self.widths.get("batteries").cloned().unwrap_or_default();
         // one line; cut off, it shows all of it under the mouse
@@ -647,7 +650,7 @@ impl App {
         card(ui).inner_margin(egui::Margin::symmetric(12, 8)).show(ui, |ui| {
             let inside = longest(ui, seen.iter().filter_map(|b| Some(places.get(&b.id)?.text.clone()))).max(100.0);
             let columns = [
-                Col::fixed("No.", 50.0),
+                Col::fixed("No.", 76.0),
                 Col::text("Battery", 100.0, longest(ui, seen.iter().map(label))),
                 Col::fixed("Size", 45.0),
                 Col::fixed("In the charger", inside),
@@ -657,11 +660,26 @@ impl App {
                 Col::text("Used in", 70.0, longest(ui, seen.iter().map(|b| used_in(b).to_string()))),
                 Col::fixed("Note", 110.0),
             ];
+            // the texts have colors of their own: a ticked row is only a little blue
+            let ink = ui.visuals().text_color();
+            let selection = &mut ui.visuals_mut().selection;
+            (selection.bg_fill, selection.stroke.color) = (BLUE.gamma_multiply(0.2), ink);
             title = table(ui, "batteries", &columns, &mut own, order, seen.len(), |row, i| {
                 let b = &seen[i];
                 let (n, last) = charges.get(&*b.id).copied().unwrap_or_default();
                 let faded = |ui: &Ui, t: String| RichText::new(t).color(if b.retired { dim(ui) } else { ui.visuals().text_color() });
-                row.col(|ui| drop(ui.label(faded(ui, b.no.to_string()).strong())));
+                row.set_selected(self.ticked.contains(&b.id));
+                row.col(|ui| {
+                    let mut on = self.ticked.contains(&b.id);
+                    // an empty box must be seen, too
+                    ui.visuals_mut().widgets.inactive.bg_stroke = egui::Stroke::new(1.0, dim(ui));
+                    let r = ui.checkbox(&mut on, "");
+                    r.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, true, on, format!("Choose {}", b.no)));
+                    if r.clicked() {
+                        tick = Some((i, ui.input(|i| i.modifiers.shift)));
+                    }
+                    ui.label(faded(ui, b.no.to_string()).strong());
+                });
                 row.col(|ui| drop(ui.add(egui::Label::new(faded(ui, label(b))).truncate())));
                 row.col(|ui| drop(ui.label(faded(ui, b.model.size.clone()))));
                 row.col(|ui| {
@@ -684,11 +702,20 @@ impl App {
                 });
                 row.col(|ui| drop(ui.add(egui::Label::new(faded(ui, used_in(b).into())).truncate())));
                 row.col(|ui| drop(ui.add(egui::Label::new(RichText::new(note(b)).color(dim(ui))).truncate())));
-                if row.response().clicked() {
-                    go = Some(b.id.clone());
+                let r = row.response();
+                if r.clicked() {
+                    let keys = r.ctx.input(|i| i.modifiers);
+                    if keys.command || keys.shift {
+                        tick = Some((i, keys.shift));
+                    } else {
+                        go = Some(b.id.clone());
+                    }
                 }
             });
         });
+        if let Some((i, shift)) = tick {
+            self.tick(&seen, i, shift);
+        }
         self.sort_by("batteries", order, None, title);
         self.keep_widths(ui, "batteries", own);
         if let Some(id) = charger {
@@ -699,6 +726,47 @@ impl App {
             self.chosen.clear();
         }
         ui.label(RichText::new("Health is measured by the charger's programs CYCLE and ALIVE. A + means: used before it was added, so there were more charges. Only those with at least a tenth of the capacity count.").small().color(dim(ui)));
+    }
+
+    /// Always there, so that the list doesn't move away from the mouse with the first tick.
+    fn together(&mut self, ui: &mut Ui, seen: &[Battery]) {
+        // deleted in the meantime
+        self.ticked.retain(|id| self.data.by_id.contains_key(id));
+        ui.horizontal(|ui| {
+            ui.set_min_height(32.0);
+            let n = self.ticked.len();
+            if n == 0 {
+                ui.label(
+                    RichText::new("Tick several batteries to say what they are used in, all at once. Shift ticks a whole row of them.")
+                        .color(dim(ui)),
+                );
+                return;
+            }
+            ui.label(RichText::new(format!("{n} chosen")).color(BLUE).strong());
+            if ui.add(strong_button("Used in ...")).clicked() {
+                self.problem = None;
+                self.form = Form::used_in(&self.data, &self.ticked);
+            }
+            if seen.iter().any(|b| !self.ticked.contains(&b.id)) && ui.button(format!("Choose all {} in the list", seen.len())).clicked() {
+                self.ticked.extend(seen.iter().map(|b| b.id.clone()));
+            }
+            if ui.button("Choose none").clicked() {
+                self.ticked.clear();
+                self.ticked_last = None;
+            }
+        });
+    }
+
+    /// One more or one less. With Shift all from the last one to this one, as they stand in the list.
+    fn tick(&mut self, seen: &[Battery], i: usize, shift: bool) {
+        let id = &seen[i].id;
+        let last = self.ticked_last.as_ref().filter(|_| shift).and_then(|l| seen.iter().position(|b| b.id == *l));
+        match last {
+            Some(l) => self.ticked.extend(seen[l.min(i)..=l.max(i)].iter().map(|b| b.id.clone())),
+            None if self.ticked.remove(id) => {}
+            None => drop(self.ticked.insert(id.clone())),
+        }
+        self.ticked_last = Some(id.clone());
     }
 
     /// The batteries that are in a charger, as far as anybody knows.
@@ -1278,7 +1346,7 @@ impl Filter {
 }
 
 /// A filter to click, that can be seen as one also while it is off.
-fn chip(on: bool, text: &str) -> egui::Button<'_> {
+pub fn chip(on: bool, text: &str) -> egui::Button<'_> {
     egui::Button::selectable(on, text).frame_when_inactive(true)
 }
 

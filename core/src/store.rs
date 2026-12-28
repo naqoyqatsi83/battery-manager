@@ -631,6 +631,15 @@ impl Store {
         self.together(|s| s.put("battery", &b.id, data))
     }
 
+    /// Several batteries go into the same thing: all of them, or none if one doesn't exist. Nothing else of them changes.
+    pub fn use_in(&mut self, ids: &[String], place: &str) -> Result<()> {
+        let all = self.batteries()?;
+        if ids.iter().any(|id| all.iter().all(|b| b.id != *id)) {
+            return Err("no such battery".into());
+        }
+        self.together(|s| ids.iter().try_for_each(|id| s.put("battery", id, json!({ "place": place }))))
+    }
+
     /// For mistakes only: a battery with a history is retired instead.
     pub fn delete_battery(&mut self, id: &str) -> Result<()> {
         if !self.sessions(Some(id))?.is_empty() {

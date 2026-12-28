@@ -396,6 +396,50 @@ fn sorted_lists_and_dates() {
 }
 
 #[test]
+fn several_batteries_together() {
+    let mut w = Window::demo("several", [1100.0, 780.0], egui::Theme::Dark);
+    w.click("Batteries");
+    let ticked = |w: &mut Window| -> Vec<i64> {
+        let a = w.app();
+        let mut all: Vec<i64> = a.ticked.iter().filter_map(|id| Some(a.data.battery(Some(id))?.no)).collect();
+        all.sort();
+        all
+    };
+    let top = w.h.get_by_label("Choose 5").rect().top();
+    w.click("Choose 5");
+    // a tick opens nothing, and nothing moves
+    assert!(w.app().battery.is_none() && w.sees("1 chosen"));
+    assert_eq!(w.h.get_by_label("Choose 5").rect().top(), top);
+    w.click("Choose 5");
+    assert_eq!(ticked(&mut w), Vec::<i64>::new());
+    w.click("Choose 2");
+    let shift = egui::Modifiers::SHIFT;
+    w.h.get_by_label("Choose 4").click_modifiers(shift);
+    w.steps();
+    assert_eq!(ticked(&mut w), [2, 3, 4]);
+    // Ctrl on the row does the same as the box
+    w.h.get_by_label("3").click_modifiers(egui::Modifiers::COMMAND);
+    w.steps();
+    assert_eq!(ticked(&mut w), [2, 4]);
+    w.shot("ticked");
+    let notes: Vec<_> = w.app().data.batteries.iter().map(|b| (b.no, b.note.clone(), b.model.id.clone())).collect();
+    w.click("Used in ...");
+    assert!(w.sees("Used in, for 2 batteries") && w.sees("Or one of these"));
+    w.shot("used-in");
+    w.click("Cancel");
+    assert_eq!(ticked(&mut w), [2, 4]);
+    w.click("Used in ...");
+    let forms::Form::UsedIn(_, place) = &mut w.app().form else { panic!("the window is open") };
+    *place = " clock ".into();
+    w.steps();
+    w.click("Save");
+    let places: Vec<i64> = w.app().data.batteries.iter().filter(|b| b.place == "clock").map(|b| b.no).collect();
+    assert_eq!((places, ticked(&mut w)), (vec![2, 4], vec![]));
+    assert_eq!(w.app().data.batteries.iter().map(|b| (b.no, b.note.clone(), b.model.id.clone())).collect::<Vec<_>>(), notes);
+    assert!(w.app().act(|s| s.use_in(&["nobody".into()], "x")).is_none());
+}
+
+#[test]
 fn filters_and_what_is_in_the_charger() {
     let mut w = Window::demo("filters", [1100.0, 780.0], egui::Theme::Dark);
     w.click("Batteries");

@@ -16,7 +16,7 @@ mod work;
 use battery_core::driver;
 use battery_core::store::{Battery, Model, Session};
 use eframe::egui;
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -85,6 +85,10 @@ pub struct App {
     widths: HashMap<String, HashMap<String, f32>>,
     widths_changed: bool,
     filter: pages::Filter,
+    /// The batteries that are ticked in the list, to change them together. They stay ticked while something else is looked for.
+    ticked: BTreeSet<String>,
+    /// The last one that was ticked: Shift ticks all from there.
+    ticked_last: Option<String>,
     /// Just taken out of the history: can be undone until the page is left.
     undo: Option<Session>,
     /// The history shows what was removed.
@@ -117,6 +121,8 @@ impl App {
             widths,
             widths_changed: false,
             filter: Default::default(),
+            ticked: BTreeSet::new(),
+            ticked_last: None,
             undo: None,
             show_removed: false,
             find: String::new(),
