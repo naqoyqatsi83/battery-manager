@@ -32,6 +32,7 @@ class Link private constructor(private val app: Context) : Waiting.Events {
     val notes = Notes({ prefs.getString("notes", "")!! }, { prefs.edit().putString("notes", it).commit() })
     private val told = Told({ prefs.getString("told", "")!! }, { prefs.edit().putString("told", it).commit() })
     private val stepped = Told({ prefs.getString("stepped", "")!! }, { prefs.edit().putString("stepped", it).commit() })
+    private val filled = Told({ prefs.getString("filled", "")!! }, { prefs.edit().putString("filled", it).commit() })
     val watchers = HashSet<() -> Unit>()
     val chargers = Chargers({ prefs.getString("charger", "")!! }, { prefs.edit().putString("charger", it).apply() })
     /** Told when there is news from the charger. Not `watchers`: that is every two seconds. */
@@ -99,6 +100,11 @@ class Link private constructor(private val app: Context) : Waiting.Events {
     var steps: Boolean
         get() = prefs.getBoolean("steps", false)
         set(on) = prefs.edit().putBoolean("steps", on).apply()
+
+    /** When a battery should be full but is still charged. On at first: that is rare, and it can be hot. */
+    var full: Boolean
+        get() = prefs.getBoolean("full", true)
+        set(on) = prefs.edit().putBoolean("full", on).apply()
 
     var sound: Boolean
         get() = prefs.getBoolean("sound", false)
@@ -210,6 +216,7 @@ class Link private constructor(private val app: Context) : Waiting.Events {
             // remembered in any case: what is old when this is switched on is no news
             "done" -> { telling.add(id); told.news(rest.lines()).let { if ((each || steps) && it.isNotEmpty()) Notices.done(app, it, sound) } }
             "step" -> stepped.news(rest.lines()).let { if (steps) Notices.step(app, it) }
+            "full" -> filled.news(rest.lines()).let { if (full) Notices.full(app, it) }
             // with several computers a scan is for the one that asks
             "notes" -> return if (id !in asking && asking.isNotEmpty()) "notes" else notes.command(text)
             else -> return notes.command(text).also { if (word == "got") changed() }

@@ -1,7 +1,7 @@
 //! What the batteries in the charger do and what comes next, in the same words for the window and for the phone.
 use crate::draw::{self, BLUE, Dates, GREEN, ORANGE, RED};
 use battery_core::charger::{SLOTS, Slot, State, too_fast};
-use battery_core::store::{Battery, Session, warning};
+use battery_core::store::{Battery, Session, Store, Warning, name_in_slot, warning};
 use eframe::egui::Color32;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap};
@@ -31,6 +31,44 @@ pub fn hurried(b: &Battery, live: &Slot) -> bool {
     live.mode == "Charging" && too_fast(&b.model.size, &b.model.tech, b.model.rated, live.amps)
 }
 
+/// A battery that was full long ago but doesn't notice makes heat of all that still goes in. In 17 recorded charges from empty
+/// to full the battery took 1.07 to 1.22 times what it held, and a very worn one 1.6 times.
+const TOO_MUCH: f64 = 1.3;
+/// If it was never measured only the label is known: with much current earlier, because that makes much heat. One that got to
+/// 57 degrees C with 1 A took 1.06 times its label.
+const OVER_LABEL: (f64, f64) = (1.0, 1.2);
+const MUCH_CURRENT: f64 = 0.8;
+
+/// Why this battery should be full already, although the charger still charges it; none if that isn't so.
+/// `known`: from an earlier measurement. Only a hint: nobody measures the batteries, and the charger can't be stopped from here.
+pub fn should_be_full(s: &Session, b: Option<&Battery>, known: Option<f64>, amps: f64) -> Option<String> {
+    let b = b.filter(|b| s.mode == "Charging" && b.model.size != "9V" && b.model.tech != "Li-ion")?;
+    match s.capacity.or(known) {
+        Some(held) => (s.charged > held * TOO_MUCH).then(|| format!("has taken {:.0} mAh, but it holds only {held:.0}", s.charged)),
+        None => {
+            let label = b.model.rated as f64;
+            let most = label * if amps >= MUCH_CURRENT { OVER_LABEL.0 } else { OVER_LABEL.1 };
+            (s.charged > most).then(|| format!("has taken {:.0} mAh, more than the {label:.0} on its label", s.charged))
+        }
+    }
+}
+
+/// What to do then.
+pub const FEEL_IT: &str = "It should be full: feel it, and take it out if it is hot.";
+
+/// The hints for the phone, one for every charge: "<charge>:<which>", and the text.
+pub fn too_much(state: &State, store: &Store, known: &Known) -> Vec<(String, String)> {
+    let one = |l: &Slot| {
+        let s = store.open_sessions().get(l.name)?;
+        let b = s.battery.as_ref().and_then(|id| known.batteries.get(id));
+        let why = should_be_full(s, b, b.and_then(|b| known.capacities.get(&b.id).copied()), l.amps)?;
+        // CYCLE charges twice
+        let which = if s.capacity.is_some() { "again" } else { "first" };
+        Some((format!("{}:{which}", store.root(&s.id).ok()?), format!("{} {why}. {FEEL_IT}", name_in_slot(b, s))))
+    };
+    state.slots.iter().filter_map(one).collect()
+}
+
 /// What comes next for this battery, and about when. Its capacity is known at best from the last measurement, and how
 /// much was left in it is not known at all: a battery that was not empty is ready earlier.
 pub fn outlook(s: &Session, b: Option<&Battery>, known: Option<f64>, amps: f64, symbol: Option<f64>) -> (String, Color32) {
@@ -47,6 +85,7 @@ pub fn outlook(s: &Session, b: Option<&Battery>, known: Option<f64>, amps: f64, 
             None => ("ready".into(), GREEN),
         },
         "Error" => ("refused, take it out!".into(), RED),
+        "Charging" if should_be_full(s, b, known, amps).is_some() => ("should be full. Is it hot?".into(), ORANGE),
         "Charging" if s.program.as_deref() == Some("Alive") && s.capacity.is_some() => {
             (format!("measured {:.0} mAh, charging", s.capacity.unwrap_or_default()), BLUE)
         }
@@ -170,7 +209,10 @@ pub fn for_phone(ago: Option<f64>, state: Option<&State>, open: &BTreeMap<String
             let before = before(s, &known.past, known.dates).map(|t| format!("; {t}")).unwrap_or_default();
             format!("{} mAh on the label{before}", b.model.rated)
         });
-        let warn = b.and_then(|b| warning(name, b, chemistry));
+        let warn = b.and_then(|b| warning(name, b, chemistry)).or_else(|| {
+            let why = should_be_full(s, b, measured, live?.amps)?;
+            Some(Warning { dangerous: false, text: format!("It {why}. {FEEL_IT}") })
+        });
         json!({
             "slot": name,
             "no": b.map(|b| b.no),
@@ -233,6 +275,49 @@ mod tests {
         let mut again: Vec<_> = s.sessions(None).unwrap().into_iter().map(|x| (x.slot, x.empty)).collect();
         again.sort();
         assert_eq!(again, [("1".into(), true), ("2".into(), true), ("3".into(), false)]);
+    }
+
+    #[test]
+    fn a_battery_that_should_be_full() {
+        let mut s = Store::in_memory().unwrap();
+        let model =
+            Model { id: String::new(), vendor: "Acme".into(), name: "".into(), size: "AA".into(), tech: "NiMH".into(), rated: 2600 };
+        let model = s.save_model(&model).unwrap();
+        s.add(&model, 1, 7, false, "", "", "").unwrap();
+        let b = s.batteries().unwrap().remove(0);
+        let mut one = |mode, charged, out| {
+            let state = parse(&packet(&[("3", true, "Cycle", mode, 60, 1.4, 1.0, charged, out)])).unwrap();
+            s.packet(1000.0 + charged + 10.0 * out, &state).unwrap();
+            s.open_sessions()["3"].clone()
+        };
+        let full = |s: &Session, known, amps| should_be_full(s, Some(&b), known, amps).is_some();
+        // never measured: it depends on the current
+        let charge = one("Charging", 2590.0, 0.0);
+        assert!(!full(&charge, None, 1.0) && full(&charge, Some(1990.0), 0.5) && !full(&charge, Some(2100.0), 1.0));
+        let charge = one("Charging", 2610.0, 0.0);
+        assert!(full(&charge, None, 1.0) && !full(&charge, None, 0.5));
+        // nobody knows which one it is, or no charge
+        assert_eq!(should_be_full(&charge, None, None, 1.0), None);
+        assert!(!full(&Session { mode: "Discharging".into(), ..charge.clone() }, Some(500.0), 1.0));
+        // what was measured just now counts more than what was known before
+        let again = Session { capacity: Some(1267.0), charged: 1640.0, ..charge };
+        assert!(!full(&again, Some(900.0), 1.0));
+        let again = Session { charged: 1650.0, ..again };
+        assert_eq!(should_be_full(&again, Some(&b), None, 1.0).unwrap(), "has taken 1650 mAh, but it holds only 1267");
+        assert_eq!(outlook(&again, Some(&b), None, 1.0, Some(0.6)), ("should be full. Is it hot?".into(), ORANGE));
+        // the phone: once for every charge
+        let id = s.open_sessions()["3"].id.clone();
+        s.assign(&id, Some(&b.id)).unwrap();
+        let known = Known { batteries: HashMap::from([(b.id.clone(), b.clone())]), ..Known::default() };
+        let state = parse(&packet(&[("3", true, "Cycle", "Charging", 60, 1.4, 1.0, 2610.0, 0.0)])).unwrap();
+        let all = too_much(&state, &s, &known);
+        let text = "Battery 7 in slot 3 has taken 2610 mAh, more than the 2600 on its label. It should be full: feel it, and take it out if it is hot.";
+        assert_eq!(all, [(format!("{id}:first"), text.to_string())]);
+        let v = for_phone(Some(0.0), Some(&state), s.open_sessions(), &known);
+        assert_eq!((&v["slots"][2]["next"], &v["slots"][2]["danger"]), (&json!("should be full. Is it hot?"), &json!(false)));
+        assert!(v["slots"][2]["warn"].as_str().unwrap().starts_with("It has taken 2610 mAh, "));
+        // nobody hears the charger: no news about it
+        assert_eq!(for_phone(Some(500.0), None, s.open_sessions(), &known)["slots"][2]["warn"], Value::Null);
     }
 
     #[test]

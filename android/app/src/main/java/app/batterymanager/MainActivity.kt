@@ -60,6 +60,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var background: CheckBox
     private lateinit var each: CheckBox
     private lateinit var steps: CheckBox
+    private lateinit var full: CheckBox
     private lateinit var sound: CheckBox
     private lateinit var light: Button
     private var lit = false
@@ -98,6 +99,7 @@ class MainActivity : ComponentActivity() {
         background = choice("Tell me what happens in the charger") { link.background = it; if (it) allowNotices(); Listener.follow(this); show() }
         each = choice("About every finished battery") { link.each = it }
         steps = choice("About every step of a program, too") { link.steps = it; show() }
+        full = choice("When one should be full but is still charging") { link.full = it }
         sound = choice("With sound when finished") { link.sound = it }
         box.addView(choices, LinearLayout.LayoutParams(-2, -2).apply { topMargin = space; bottomMargin = space })
 
@@ -232,6 +234,8 @@ class MainActivity : ComponentActivity() {
         each.isEnabled = !link.steps
         steps.visibility = each.visibility
         steps.isChecked = link.steps
+        full.visibility = each.visibility
+        full.isChecked = link.full
         sound.visibility = each.visibility
         sound.isChecked = link.sound
         val n = link.notes.waiting()

@@ -1180,7 +1180,7 @@ impl Store {
     }
 
     /// The charge that this session belongs to: the same for both systems of a computer that was restarted.
-    fn root(&self, id: &str) -> Result<String> {
+    pub fn root(&self, id: &str) -> Result<String> {
         Ok(self.parts(id)?.pop().map_or(id.into(), |p| p.0))
     }
 
@@ -1344,10 +1344,13 @@ fn same(t: f64, s: &Slot, cur: &Session) -> bool {
 
 /// How a message calls the battery of this session, and the capacity on its label.
 fn called(batteries: &[Battery], s: &Session) -> (String, Option<i64>) {
-    match batteries.iter().find(|b| Some(&b.id) == s.battery.as_ref()) {
-        Some(b) => (format!("Battery {} in slot {}", b.no, s.slot), Some(b.model.rated)),
-        None => (format!("The battery in slot {}", s.slot), None),
-    }
+    let b = batteries.iter().find(|b| Some(&b.id) == s.battery.as_ref());
+    (name_in_slot(b, s), b.map(|b| b.model.rated))
+}
+
+/// The app looks for these words at the beginning of a message.
+pub fn name_in_slot(b: Option<&Battery>, s: &Session) -> String {
+    b.map_or_else(|| format!("The battery in slot {}", s.slot), |b| format!("Battery {} in slot {}", b.no, s.slot))
 }
 
 /// What is wrong with this battery in this slot.

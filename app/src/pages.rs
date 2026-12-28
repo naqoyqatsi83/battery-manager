@@ -1,7 +1,7 @@
 //! What is on the pages.
 use crate::draw::{self, BLUE, GREEN, ORANGE, RED, bar, card, dim, duration, health, strong_button};
 use crate::forms::Form;
-use crate::outlook::{before, hurried, look, outlook};
+use crate::outlook::{FEEL_IT, before, hurried, look, outlook, should_be_full};
 use crate::{App, Page};
 use battery_core::charger::{SLOTS, Slot, State, settings};
 use battery_core::pair::Version;
@@ -503,6 +503,14 @@ impl App {
                         ui.add_sized([54.0, 18.0], egui::Label::new(RichText::new(no).strong()).halign(Align::Min));
                         ui.add(egui::Label::new(RichText::new(text).color(color)).truncate());
                     });
+                }
+                for x in live.iter().flat_map(|l| &l.slots) {
+                    let Some(s) = open.get(x.name) else { continue };
+                    let b = self.data.battery(s.battery.as_deref());
+                    if let (Some(b), Some(why)) = (b, should_be_full(s, b, self.known(b), x.amps)) {
+                        let text = format!("{} {why}. {FEEL_IT}", b.no);
+                        ui.add(egui::Label::new(RichText::new(&text).small().strong().color(ORANGE)).truncate()).on_hover_text(text);
+                    }
                 }
                 if !fast.is_empty() {
                     let who: Vec<String> = fast.iter().map(|b| b.no.to_string()).collect();

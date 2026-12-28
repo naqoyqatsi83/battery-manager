@@ -5,7 +5,7 @@
 //! The window works on the same database. What is not in there, the charger's last packet for example, the recorder writes
 //! into `live.json` every second.
 use crate::draw::{self, Dates};
-use crate::outlook::{Known, for_phone, past};
+use crate::outlook::{Known, for_phone, past, too_much};
 use crate::phone;
 use battery_core::charger::{SLOTS, State, parse};
 use battery_core::port::{Cable, Port};
@@ -550,7 +550,7 @@ fn curve(s: &Shared, what: &str) -> String {
 fn hold(s: &Shared, mut t: pair::Talk, key: &pair::Key) -> std::io::Result<()> {
     let (mut heard, mut spoken) = (Instant::now(), Instant::now());
     let (mut asked, mut told) = (None, None);
-    let (mut finished, mut stepped) = (Finished::default(), Finished::default());
+    let (mut finished, mut stepped, mut filled) = (Finished::default(), Finished::default(), Finished::default());
     let mut collected = false;
     // when the charger was sent last, while the phone wants it
     let (mut looking, mut known) = (None::<Option<Instant>>, Known::default());
@@ -582,7 +582,17 @@ fn hold(s: &Shared, mut t: pair::Talk, key: &pair::Key) -> std::io::Result<()> {
         }
         collected = charger;
         // the phone decides whether somebody wants to know about the steps
-        let news = [finished.news("done", &done, ready.is_some(), Instant::now()), stepped.news("step", &steps, false, Instant::now())];
+        let full = heard_state(s).1.map_or(Vec::new(), |state| {
+            let store = s.store();
+            refresh(s, &store, &mut known);
+            too_much(&state, &store, &known)
+        });
+        let news = [
+            finished.news("done", &done, ready.is_some(), Instant::now()),
+            stepped.news("step", &steps, false, Instant::now()),
+            // a minute later it is still true, and not only a number that jumped
+            filled.news("full", &full, false, Instant::now()),
+        ];
         for text in news.iter().flatten() {
             t.send(text)?;
             spoken = Instant::now();
