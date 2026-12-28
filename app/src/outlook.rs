@@ -31,7 +31,7 @@ pub fn hurried(b: &Battery, live: &Slot) -> bool {
     live.mode == "Charging" && too_fast(&b.model.size, &b.model.tech, b.model.rated, live.amps)
 }
 
-/// A battery that was full long ago but doesn't notice makes heat of all that still goes in. In 17 recorded charges from empty
+/// A battery that was full long ago but doesn't notice makes heat of all that still goes in. In 18 recorded charges from empty
 /// to full the battery took 1.07 to 1.22 times what it held, and a very worn one 1.6 times.
 const TOO_MUCH: f64 = 1.3;
 /// If it was never measured only the label is known: with much current earlier, because that makes much heat. One that got to

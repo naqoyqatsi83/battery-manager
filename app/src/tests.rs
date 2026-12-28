@@ -404,7 +404,7 @@ fn a_battery_that_should_be_full() {
     w.app().data.capacities.insert(id, 500.0);
     let before = w.places();
     w.steps();
-    assert!(w.sees("should be full. Is it hot?") && w.sees("but it holds only 500. It should be full: feel it"));
+    assert!(w.sees("should be full. Is it hot?") && w.sees("but it holds only 500. If it is hot, take it out!"));
     assert_eq!(w.places(), before, "something moved");
     w.shot("hint");
 }
