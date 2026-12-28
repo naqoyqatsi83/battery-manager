@@ -506,3 +506,30 @@ fn several_slots() {
     w.press(egui::PointerButton::Extra1);
     assert_eq!(shown(&w), "12");
 }
+
+#[test]
+fn an_older_app_or_program() {
+    use battery_core::pair::Version;
+    let mut w = Window::demo("versions", [1100.0, 780.0], egui::Theme::Dark);
+    let app_is = |w: &mut Window, v: Option<Version>| {
+        w.app().shared.live().phone.version = v;
+        w.steps();
+    };
+    let (older, newer) =
+        ("The app on the phone is older", "This program is older than the app on the phone. Install the newer one, but wait");
+    for same in [None, Some(Version::own())] {
+        app_is(&mut w, same);
+        assert!(!w.sees("older"));
+    }
+    app_is(&mut w, Some(Version::OLD));
+    assert!(w.sees(older));
+    w.shot("app");
+    w.click("OK");
+    assert!(!w.sees("older"));
+    // closed is closed for these two only
+    app_is(&mut w, Version::from_text("1 99.0.0"));
+    assert!(w.sees(newer));
+    w.shot("program");
+    app_is(&mut w, Some(Version::OLD));
+    assert!(!w.sees("older"));
+}

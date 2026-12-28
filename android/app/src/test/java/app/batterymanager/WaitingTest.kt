@@ -41,6 +41,16 @@ class WaitingTest {
         assertEquals(1, c.all().size)
     }
 
+    @Test fun olderAndNewer() {
+        fun compare(a: String, b: String) = Version.of(a)!!.compareTo(Version.of(b)!!)
+        assertEquals(0, compare("1 0.6.1", "1 0.6.1-test.250"))
+        assertEquals(1, compare("1 0.10.0", "1 0.9.0"))
+        assertEquals(-1, compare("1 0.6.1", "2 0.6.1"))
+        // the release counts more
+        assertEquals(1, compare("1 1.0.0", "2 0.9.9"))
+        listOf("", "1", "0.6.1", "1 0.6", "x 0.6.1", "1 0.6.x", "1 0.-6.1", "1 0.6.1 more").forEach { assertNull(it, Version.of(it)) }
+    }
+
     @Test fun titlesOfSteps() {
         assertEquals("Battery 15 in slot 1" to "Is charged, now it is being discharged", Notices.parts("Battery 15 in slot 1 is charged, now it is being discharged"))
         assertEquals("The battery in slot A" to "Had 12 mAh left, now it is being charged", Notices.parts("The battery in slot A had 12 mAh left, now it is being charged"))

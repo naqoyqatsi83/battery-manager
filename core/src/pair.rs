@@ -42,6 +42,40 @@ impl Key {
     }
 }
 
+/// Goes up when one side says something new that the other one has to understand. The same number is in the app's Version.kt.
+pub const WORDS: u32 = 1;
+
+/// What the program and the app tell each other at the start of a connection, "<words> <release>", so that both notice when
+/// one of them is older. The numbers are compared, not the text: 0.10.0 is newer than 0.9.0.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Version {
+    pub release: [u32; 3],
+    words: u32,
+}
+
+impl Version {
+    /// One from before they told it.
+    pub const OLD: Version = Version { release: [0; 3], words: 0 };
+
+    pub fn own() -> Version {
+        Version::from_text(&format!("{WORDS} {}", env!("CARGO_PKG_VERSION"))).expect("a version")
+    }
+
+    /// None if it makes no sense. A build between two releases, "0.6.1-test.250", counts like the release before it.
+    pub fn from_text(s: &str) -> Option<Version> {
+        let (words, release) = s.trim().split_once(' ')?;
+        let release: Vec<u32> = release.split('-').next()?.split('.').map(|n| n.parse().ok()).collect::<Option<_>>()?;
+        Some(Version { release: release.try_into().ok()?, words: words.parse().ok()? })
+    }
+}
+
+impl std::fmt::Display for Version {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let [a, b, c] = self.release;
+        write!(f, "{} {a}.{b}.{c}", self.words)
+    }
+}
+
 /// An encrypted connection to the phone.
 pub struct Talk {
     stream: TcpStream,
@@ -238,6 +272,21 @@ mod tests {
     #[test]
     fn other_key() {
         assert!(Talk::start(Ipv4Addr::LOCALHOST, phone(Key::random().unwrap()), &Key::random().unwrap(), "PC").is_err());
+    }
+
+    #[test]
+    fn older_and_newer() {
+        let v = |s| Version::from_text(s).unwrap();
+        assert_eq!(v("1 0.6.1"), v("1 0.6.1-test.250"));
+        assert!(v("1 0.10.0") > v("1 0.9.0") && v("1 0.6.1") < v("2 0.6.1") && v("1 1.0.0") > v("2 0.9.9"));
+        assert!(Version::OLD < Version::own());
+        assert_eq!(v(&Version::own().to_string()), Version::own());
+        for s in ["", "1", "0.6.1", "1 0.6", "x 0.6.1", "1 0.6.x", "1 0.-6.1", "1 0.6.1 more"] {
+            assert_eq!(Version::from_text(s), None, "{s}");
+        }
+        // the app has the same number
+        let app = concat!(env!("CARGO_MANIFEST_DIR"), "/../android/app/src/main/java/app/batterymanager/Version.kt");
+        assert!(std::fs::read_to_string(app).unwrap().lines().any(|l| l.trim() == format!("const val WORDS = {WORDS}")));
     }
 
     #[test]
