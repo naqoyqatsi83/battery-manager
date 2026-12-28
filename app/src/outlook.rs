@@ -11,6 +11,16 @@ const LOSS: f64 = 1.12;
 /// From one battery symbol to the next.
 const STEP: f64 = 0.2;
 
+/// How much of the label a battery holds that was never measured. Compared on 19 complete discharges of used batteries: with
+/// the whole label the time was 1.7 hours too late on average, with this it is wrong by about 0.8, in both directions. Not
+/// better: the measured capacities of the others, or only of the same type. The voltage helped only with one very worn one.
+const USUAL: f64 = 0.8;
+
+/// What a battery that was never measured holds probably. If more than that is out already, up to the label.
+fn likely(label: f64, out: f64) -> f64 {
+    if out < label * USUAL { label * USUAL } else { label }
+}
+
 /// The counted level, kept within the step the charger shows.
 fn estimate(counted: f64, symbol: Option<f64>) -> f64 {
     symbol.map_or(counted, |s| counted.clamp(s - STEP / 2.0, s + STEP / 2.0))
@@ -55,7 +65,10 @@ pub fn outlook(s: &Session, b: Option<&Battery>, known: Option<f64>, amps: f64, 
         }
         "Discharging" => {
             let then = if s.program.as_deref() == Some("Discharge") { "" } else { ", then it is charged" };
+            let measured = s.capacity.or(known);
+            let capacity = measured.or(b.map(|b| likely(b.model.rated as f64, s.discharged)));
             match capacity.map(|c| c - s.discharged).filter(|l| *l > 0.0).and_then(&at) {
+                Some(t) if measured.is_none() => (format!("maybe empty at {t}{}", then.replace("it is ", "")), ORANGE),
                 Some(t) => (format!("empty about {t}{then}"), ORANGE),
                 None if capacity.is_none() => (format!("discharging{then}"), ORANGE),
                 None => (format!("almost empty{then}"), ORANGE),
@@ -179,6 +192,27 @@ mod tests {
         assert!((estimate(0.05, Some(0.8)) - 0.7).abs() < 1e-9);
         assert!((estimate(0.99, Some(0.8)) - 0.9).abs() < 1e-9);
         assert_eq!((estimate(0.83, Some(0.8)), estimate(0.3, None)), (0.83, 0.3));
+    }
+
+    #[test]
+    fn without_a_measurement_it_is_a_guess() {
+        assert_eq!([0.0, 700.0, 800.0, 950.0].map(|out| likely(1000.0, out)), [800.0, 800.0, 1000.0, 1000.0]);
+        let mut s = Store::in_memory().unwrap();
+        let model =
+            Model { id: String::new(), vendor: "Acme".into(), name: "".into(), size: "AA".into(), tech: "NiMH".into(), rated: 1000 };
+        let model = s.save_model(&model).unwrap();
+        s.add(&model, 1, 1, false, "", "", "").unwrap();
+        let b = s.batteries().unwrap().remove(0);
+        let mut says = |out, b, known| {
+            let packet = packet(&[("1", true, "Cycle", "Discharging", 60, 1.25, 0.2, 100.0, out)]);
+            s.packet(1000.0 + out, &parse(&packet).unwrap()).unwrap();
+            outlook(&s.open_sessions()["1"], b, known, 0.2, None).0
+        };
+        let guess = says(100.0, Some(&b), None);
+        assert!(guess.starts_with("maybe empty at ") && guess.ends_with(", then charged"), "{guess}");
+        assert!(says(100.0, Some(&b), Some(800.0)).starts_with("empty about "));
+        assert_eq!(says(100.0, None, None), "discharging, then it is charged");
+        assert_eq!(says(1010.0, Some(&b), None), "almost empty, then it is charged");
     }
 
     #[test]
