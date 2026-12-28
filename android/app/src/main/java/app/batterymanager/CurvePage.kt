@@ -58,9 +58,10 @@ class CurvePage(context: Context, private val ask: (String, Curve.View?) -> Bool
     init {
         orientation = VERTICAL
         isClickable = true          // nothing goes through to what is behind it
-        val colors = context.obtainStyledAttributes(intArrayOf(android.R.attr.colorBackground))
-        setBackgroundColor(colors.getColor(0, 0xFF000000.toInt()))
-        colors.recycle()
+        // the same as behind the rest of the app: some phones have another colorBackground
+        val window = context.obtainStyledAttributes(intArrayOf(android.R.attr.windowBackground))
+        background = window.getDrawable(0)
+        window.recycle()
         visibility = GONE
         val box = LinearLayout(context).apply { orientation = VERTICAL; setPadding(px(16), px(12), px(16), px(12)) }
         box.addView(title)
@@ -138,7 +139,7 @@ class CurvePage(context: Context, private val ask: (String, Curve.View?) -> Bool
 
     private fun redraw() {
         val c = data()
-        all.visibility = if (view == null) INVISIBLE else VISIBLE
+        all.isEnabled = view != null
         val i = touched?.let { c?.nearest(it) }
         note.text = problem ?: when {
             c == null -> "Asking the computer ..."
