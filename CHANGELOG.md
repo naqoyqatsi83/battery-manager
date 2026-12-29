@@ -3,7 +3,10 @@
 What is new for the people who use it. The files are on the
 [releases page](https://github.com/naqoyqatsi83/battery-manager/releases).
 
-## Not released yet
+## 0.7.0 - 2026-12-29
+
+Install it on the computer and on the phone: a lot of the new things need both. **9 V batteries:** current and capacity may be
+shown 10 times too high. That couldn't be checked yet (#35).
 
 ### New
 
@@ -32,7 +35,8 @@ What is new for the people who use it. The files are on the
 - **Should be full:** a hint when a battery has taken much more than it holds, or more than its label says, and is still
   charging: it can be hot. In the window and on the phone, which also pops up with a sound if wanted. The program can't measure or stop
   anything. Needs the new version on both sides (#40)
-- After the discharge of CYCLE the program still showed the mAh of the first charge for two minutes
+- **Charged again:** a hint when the charger starts to charge a finished battery again by itself, because it lost its charge
+  while it stayed in. Such a battery isn't worth keeping, and it can get hot (#47)
 - **Batteries, several at once:** tick them in the list, with Shift a whole row of them, and say for all together what they
   are used in
 - **Temperature:** the charger's own number for it is recorded with every charge. It isn't shown yet: first it has to be
@@ -50,7 +54,10 @@ What is new for the people who use it. The files are on the
 
 - The curves always say which slot they belong to
 - **Curves:** no solid triangle in the current any more when the charger says two values in turn, and an empty battery's first
-  minute near 0 V doesn't make the rest of the voltage flat
+  minute near 0 V doesn't make the rest of the voltage flat. And none any more after hours in which the computer slept (#45)
+- **Phone:** what was in the charger some time ago is pale and says when that was. Batteries that were taken out don't come
+  back when the computer was started again (#20)
+- After the discharge of CYCLE the program doesn't show the mAh of the first charge for two more minutes
 - **How full a battery looks:** the same charge looks the same if the batteries were empty at the start
 - The windows for types, batteries and stickers are wider, and their lists use the height that is there
 - After a pause, a charge can't be overwritten any more with the numbers of another battery. If in doubt, a new one
