@@ -57,6 +57,9 @@ later, the window offers the same. Should Windows Update not have it: the "CP210
 
 A small recorder runs in the background from then on, also while the window is closed. *Settings > Recording* shows it.
 
+**Updates:** install the new version over the old one. That closes the window and starts the recorder again; then open the window
+again.
+
 **Phone:** install the app, then *Settings > Pair a phone* and scan the code. The computer connects to the phone and never the
 other way round, so no firewall needs an exception. Both must be in the same network. A phone can be paired with several
 computers, or with both systems of one: *Computers* in the app shows them.

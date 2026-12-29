@@ -3,6 +3,13 @@
 What is new for the people who use it. The files are on the
 [releases page](https://github.com/naqoyqatsi83/battery-manager/releases).
 
+## Not released yet
+
+### Changed
+
+- **Linux, updates:** an update closes the window and starts the recorder again, like on Windows. Before, the old program ran on
+  until the next login or until the window was closed. A form that is only half filled in is lost, so save it before (#49)
+
 ## 0.7.0 - 2026-12-29
 
 Install it on the computer and on the phone: a lot of the new things need both. **9 V batteries:** current and capacity may be

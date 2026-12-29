@@ -122,11 +122,42 @@ jobs:
           mkdir dist
           ./nfpm package -f setup/linux/nfpm.yaml -p deb -t dist
           ./nfpm package -f setup/linux/nfpm.yaml -p rpm -t dist
-      - name: Install and remove the .deb
+      - name: Install the .deb
         run: |
           sudo apt-get install -y ./dist/*.deb
           test -f /usr/lib/udev/rules.d/70-cm2016.rules
           (timeout 5 battery-manager --record || true) | grep recording
+      - name: Update the .deb while it runs
+        timeout-minutes: 5
+        run: |
+          sudo loginctl enable-linger "$USER"
+          export XDG_RUNTIME_DIR="/run/user/$(id -u)"
+          for _ in $(seq 20); do [ -S "$XDG_RUNTIME_DIR/systemd/private" ] && break; sleep 1; done
+          pid() { systemctl --user show -p MainPID --value battery-recorder; }
+          battery-manager --at-login
+          systemctl --user start battery-recorder
+          sleep 2
+          old=$(pid)
+          # instead of a window, which needs a screen: another one that isn't the service
+          HOME=$(mktemp -d) XDG_DATA_HOME= battery-manager --record >/dev/null 2>&1 &
+          other=$!
+          sleep 2
+          kill -0 "$other"
+          sudo apt-get install -y --reinstall ./dist/*.deb
+          sleep 2
+          systemctl --user is-active battery-recorder
+          test "$(pid)" != "$old"
+          if kill -0 "$other" 2>/dev/null; then echo "the old program still runs"; exit 1; fi
+          test "$(pgrep -xc battery-manager)" = 1
+          # not a service: it ends, and nobody starts it
+          systemctl --user disable --now battery-recorder
+          battery-manager --record >/dev/null 2>&1 &
+          sleep 2
+          sudo apt-get install -y --reinstall ./dist/*.deb
+          sleep 2
+          if pgrep -x battery-manager; then echo "started, but nobody wanted that"; exit 1; fi
+      - name: Remove the .deb
+        run: |
           sudo apt-get remove -y battery-manager
           test ! -e /usr/bin/battery-manager
       - uses: actions/upload-artifact@v4
