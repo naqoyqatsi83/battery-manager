@@ -669,3 +669,29 @@ fn an_older_app_or_program() {
     app_is(&mut w, Some(Version::OLD));
     assert!(!w.sees("older"));
 }
+
+#[test]
+fn nothing_is_filled_where_nobody_listened() {
+    // more points than pixels, hours without any, and then a current at once
+    let one = |i: u32| {
+        let (hours, a) =
+            if i < 900 { (f64::from(i) * 0.01, 0.0) } else { (15.0 + f64::from(i - 900) * 0.001, if i == 900 { 0.0 } else { 1.0 }) };
+        let mode = "Ready".to_string();
+        battery_core::store::Sample { t: hours * 3600.0, v: 1.4, a, charged: 1800.0, discharged: 1100.0, mode, temperature: None }
+    };
+    let all: Vec<_> = (0..1000).map(one).collect();
+    let _turn = cfg!(windows).then(|| ONE_BY_ONE.lock().unwrap_or_else(|e| e.into_inner()));
+    let mut h = Harness::builder().with_size([1200.0, 300.0]).wgpu().build_ui(move |ui| {
+        draw::style(ui.ctx());
+        draw::Curves::new(&draw::tests::session(), &all).show(ui, draw::Dates::Words);
+    });
+    h.run_steps(3);
+    let picture = h.render().expect("a picture");
+    if let Ok(dir) = std::env::var("SHOTS") {
+        picture.save(format!("{dir}/gap.png")).expect("saved");
+    }
+    // the lines and the marks are blue, but no column of the picture is blue for long, except where the current jumps
+    let blue = |x: u32, y: u32| picture.get_pixel(x, y).0[..3].iter().zip(draw::BLUE.to_array()).all(|(a, b)| a.abs_diff(b) < 12);
+    let long = (0..picture.width()).filter(|x| (0..picture.height()).filter(|y| blue(*x, *y)).count() > 40).count();
+    assert!(long < 12, "{long} columns are filled");
+}
