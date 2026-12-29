@@ -695,3 +695,31 @@ fn nothing_is_filled_where_nobody_listened() {
     let long = (0..picture.width()).filter(|x| (0..picture.height()).filter(|y| blue(*x, *y)).count() > 40).count();
     assert!(long < 12, "{long} columns are filled");
 }
+
+/// The pictures in the README: SHOTS=docs cargo test -p battery-manager pictures -- --ignored
+#[test]
+#[ignore = "only makes pictures"]
+fn pictures_for_the_readme() {
+    let Ok(dir) = std::env::var("SHOTS") else { return };
+    let save = |w: &mut Window, name: &str| {
+        w.h.event(egui::Event::PointerGone);
+        w.steps();
+        let mut p = w.h.render().expect("a picture");
+        // the edge around the window is transparent, and white on some pages
+        let back = *p.get_pixel(10, 10);
+        p.pixels_mut().filter(|x| x.0[3] < 255).for_each(|x| *x = back);
+        p.save(format!("{dir}/{name}.png")).expect("saved");
+    };
+    let mut w = Window::demo("readme", [1100.0, 875.0], egui::Theme::Dark);
+    let slot = w.app().shared.store().open_sessions()["2"].id.clone();
+    w.app().chosen = vec![slot];
+    w.steps();
+    save(&mut w, "charger");
+    w.h.set_size(egui::vec2(1100.0, 780.0));
+    w.click("Batteries");
+    save(&mut w, "batteries");
+    let battery = w.app().shared.store().open_sessions()["2"].battery.clone();
+    w.app().battery = battery;
+    w.steps();
+    save(&mut w, "battery");
+}

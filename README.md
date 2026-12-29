@@ -33,6 +33,8 @@ good.
   system in the middle of it
 - **Everything stays at home:** no account, no cloud, no server
 
+![All batteries](docs/batteries.png)
+
 ![One battery](docs/battery.png)
 
 *The batteries in the pictures are made up. `battery-manager --demo` shows the same.*
