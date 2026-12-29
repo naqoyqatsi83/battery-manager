@@ -41,7 +41,7 @@ const MUCH_CURRENT: f64 = 0.8;
 
 /// Why this battery should be full already, although the charger still charges it; none if that isn't so.
 /// `known`: from an earlier measurement. Only a hint: nobody measures the batteries, and the charger can't be stopped from here.
-pub fn should_be_full(s: &Session, b: Option<&Battery>, known: Option<f64>, amps: f64) -> Option<String> {
+fn should_be_full(s: &Session, b: Option<&Battery>, known: Option<f64>, amps: f64) -> Option<String> {
     let b = b.filter(|b| s.mode == "Charging" && b.model.size != "9V" && b.model.tech != "Li-ion")?;
     match s.capacity.or(known) {
         Some(held) => (s.charged > held * TOO_MUCH).then(|| format!("has taken {:.0} mAh, but it holds only {held:.0}", s.charged)),
@@ -53,18 +53,36 @@ pub fn should_be_full(s: &Session, b: Option<&Battery>, known: Option<f64>, amps
     }
 }
 
-/// What to do then.
-pub const FEEL_IT: &str = "It should be full: feel it, and take it out if it is hot.";
+/// So much current into a finished battery is a new charge, and no topping up. The charger does that by itself when a battery
+/// that stayed in isn't full any more, and doesn't count it. Seen once in 39 finished charges: 1 A for 40 minutes, seven hours
+/// after the end. That battery was down to 1.22 V, the ones next to it still had 1.41 V.
+const AGAIN: f64 = 0.3;
+
+fn charged_again(s: &Session, b: &Battery, amps: f64) -> bool {
+    // after DISCHARGE it is finished, too, but empty
+    let full = s.mode == "Ready" && s.program.as_deref() != Some("Discharge");
+    full && amps >= AGAIN && b.model.size != "9V" && b.model.tech != "Li-ion"
+}
+
+/// Something is wrong with the charge of this battery, and it may get hot: what, and what to do.
+pub fn hint(s: &Session, b: Option<&Battery>, known: Option<f64>, amps: f64) -> Option<(String, &'static str)> {
+    if b.is_some_and(|b| charged_again(s, b, amps)) {
+        let why = format!("was full and is charged again with {amps:.1} A: it loses its charge quickly");
+        return Some((why, "Feel it, and take it out if it is hot."));
+    }
+    Some((should_be_full(s, b, known, amps)?, "It should be full: feel it, and take it out if it is hot."))
+}
 
 /// The hints for the phone, one for every charge: "<charge>:<which>", and the text.
 pub fn too_much(state: &State, store: &Store, known: &Known) -> Vec<(String, String)> {
     let one = |l: &Slot| {
         let s = store.open_sessions().get(l.name)?;
         let b = s.battery.as_ref().and_then(|id| known.batteries.get(id));
-        let why = should_be_full(s, b, b.and_then(|b| known.capacities.get(&b.id).copied()), l.amps)?;
+        let (why, then) = hint(s, b, b.and_then(|b| known.capacities.get(&b.id).copied()), l.amps)?;
         // CYCLE charges twice, ALIVE perhaps more often
-        let which = s.capacity.map_or("first".into(), |c| format!("in{c:.0}"));
-        Some((format!("{}:{which}", store.root(&s.id).ok()?), format!("{} {why}. {FEEL_IT}", name_in_slot(b, s))))
+        let charge = s.capacity.map_or("first".into(), |c| format!("in{c:.0}"));
+        let which = if s.mode == "Ready" { "again".into() } else { charge };
+        Some((format!("{}:{which}", store.root(&s.id).ok()?), format!("{} {why}. {then}", name_in_slot(b, s))))
     };
     state.slots.iter().filter_map(one).collect()
 }
@@ -210,8 +228,8 @@ pub fn for_phone(ago: Option<f64>, state: Option<&State>, open: &BTreeMap<String
             format!("{} mAh on the label{before}", b.model.rated)
         });
         let warn = b.and_then(|b| warning(name, b, chemistry)).or_else(|| {
-            let why = should_be_full(s, b, measured, live?.amps)?;
-            Some(Warning { dangerous: false, text: format!("It {why}. {FEEL_IT}") })
+            let (why, then) = hint(s, b, measured, live?.amps)?;
+            Some(Warning { dangerous: false, text: format!("It {why}. {then}") })
         });
         json!({
             "slot": name,
@@ -318,6 +336,41 @@ mod tests {
         assert!(v["slots"][2]["warn"].as_str().unwrap().starts_with("It has taken 2610 mAh, "));
         // nobody hears the charger: no news about it
         assert_eq!(for_phone(Some(500.0), None, s.open_sessions(), &known)["slots"][2]["warn"], Value::Null);
+    }
+
+    #[test]
+    fn a_finished_battery_that_is_charged_again() {
+        let mut s = Store::in_memory().unwrap();
+        let model =
+            Model { id: String::new(), vendor: "Acme".into(), name: "".into(), size: "AA".into(), tech: "NiMH".into(), rated: 2600 };
+        let model = s.save_model(&model).unwrap();
+        s.add(&model, 1, 7, false, "", "", "").unwrap();
+        let b = s.batteries().unwrap().remove(0);
+        let one =
+            |mode, program, amps| parse(&packet(&[("3", mode == "Charging", program, mode, 456, 1.4, amps, 1843.0, 1150.0)])).unwrap();
+        s.packet(1000.0, &one("Charging", "Cycle", 1.0)).unwrap();
+        let id = s.open_sessions()["3"].id.clone();
+        s.assign(&id, Some(&b.id)).unwrap();
+        let known = Known { batteries: HashMap::from([(b.id.clone(), b.clone())]), ..Known::default() };
+        // finished, topped up a little, and hours later with the full current
+        for (t, amps, n) in [(1060.0, 0.0, 0), (1120.0, 0.05, 0), (26_000.0, 1.03, 1)] {
+            let state = one("Ready", "Trickle", amps);
+            s.packet(t, &state).unwrap();
+            assert_eq!(too_much(&state, &s, &known).len(), n, "{amps} A");
+        }
+        assert_eq!(s.open_sessions()["3"].id, id, "still the same charge");
+        let state = one("Ready", "Trickle", 1.03);
+        let text = "was full and is charged again with 1.0 A: it loses its charge quickly. Feel it, and take it out if it is hot.";
+        assert_eq!(too_much(&state, &s, &known), [(format!("{id}:again"), format!("Battery 7 in slot 3 {text}"))]);
+        assert_eq!(for_phone(Some(0.0), Some(&state), s.open_sessions(), &known)["slots"][2]["warn"], json!(format!("It {text}")));
+        // empty on purpose, refused, unknown, or for the other slots
+        let now = s.open_sessions()["3"].clone();
+        let hints = |s: &Session, b: Option<&Battery>| hint(s, b, None, 1.0).is_some();
+        assert!(hints(&now, Some(&b)) && !hints(&now, None));
+        assert!(!hints(&Session { program: Some("Discharge".into()), ..now.clone() }, Some(&b)));
+        assert!(!hints(&Session { mode: "Error".into(), ..now.clone() }, Some(&b)));
+        let block = Battery { model: Model { size: "9V".into(), ..b.model.clone() }, ..b.clone() };
+        assert!(!hints(&now, Some(&block)));
     }
 
     #[test]
