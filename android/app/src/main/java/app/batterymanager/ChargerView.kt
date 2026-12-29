@@ -86,7 +86,7 @@ class ChargerView(context: Context, private val open: (Slot) -> Unit) : LinearLa
             setOnClickListener { open(s) }
             isClickable = connected
             // what isn't true any more must not look as if it were: paler, and without colors
-            alpha = if (live) 1f else .5f
+            alpha = if (live) 1f else .35f
             fun ink(name: String) = if (live) this@ChargerView.ink(name) else plain
             number.text = s.no?.toString() ?: "Which battery?"
             put(where, listOf("Slot ${s.slot}", s.name, s.place).filter { it.isNotEmpty() }.joinToString())
