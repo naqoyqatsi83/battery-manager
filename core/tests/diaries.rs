@@ -422,10 +422,32 @@ fn what_is_in_the_charger_of_another_computer() {
     t.exchange();
     t.hear(1, 55, 56, other);
     assert_eq!(there(&t, 1, 0.0), 1);
+    // empty, but still another charger
+    say(&mut t.all[1], 103_900.0, &[]);
+    assert_eq!(there(&t, 1, 0.0), 1);
     // out, and noticed
     say(&mut t.all[0], 104_000.0, &[]);
     t.exchange();
     assert_eq!(there(&t, 1, 0.0), 0);
+}
+
+#[test]
+fn an_empty_charger_is_not_forgotten() {
+    let mut t = Two::new("empty");
+    t.hear(0, 0, 50, cycle);
+    t.exchange();
+    assert_eq!((t.all[1].last_heard().unwrap(), t.all[1].elsewhere(0.0).unwrap().len()), (None, 1));
+    // the batteries were taken out while the computer was started with its other system
+    say(&mut t.all[1], 104_000.0, &[]);
+    say(&mut t.all[1], 104_010.0, &[]);
+    assert_eq!((t.all[1].last_heard().unwrap(), t.all[1].elsewhere(0.0).unwrap().len()), (Some(104_000.0), 0));
+    say(&mut t.all[1], 104_040.0, &[]);
+    assert_eq!(t.all[1].last_heard().unwrap(), Some(104_040.0));
+    // something is in again: that is newer
+    t.hear(1, 80, 81, |m| cycle(m - 80));
+    assert_eq!(t.all[1].last_heard().unwrap(), Some(104_850.0));
+    say(&mut t.all[1], 104_860.0, &[]);
+    assert_eq!(t.all[1].last_heard().unwrap(), Some(104_860.0));
 }
 
 #[test]

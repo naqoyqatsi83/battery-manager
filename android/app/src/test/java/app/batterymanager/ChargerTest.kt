@@ -40,6 +40,22 @@ class ChargerTest {
         assertEquals(1, Charger.read("""{"new":1,"ago":0,"fresh":true,"slots":[{"slot":"1","word":"dancing","color":"pink","more":[]}]}""", 0)!!.slots.size)
     }
 
+    @Test fun aNewerEmptyChargerWins() {
+        val c = Chargers({ "" }, { })
+        val now = 10_000_000L
+        // one computer with two systems: the first one saw the batteries, the second one that they are out
+        c.got("a", text(114, ago = "9000", fresh = false), now)
+        assertEquals(listOf("Last seen in the charger, 21:08", "The computer that saw this isn't connected."), c.best(setOf("b"), now)!!.let { listOf(it.title("21:08"), it.why()) })
+        val nothing = """{"ago":600,"fresh":false,"slots":[{"slot":"1"},{"slot":"2"}]}"""
+        c.got("b", nothing, now)
+        val b = c.best(setOf("b"), now)!!
+        assertEquals(listOf("b", "The charger was empty, 23:50", "The computer doesn't hear the charger now."), listOf(b.id, b.title("23:50"), b.why()))
+        c.got("b", nothing.replace("600", "0").replace("false", "true"), now)
+        assertEquals(listOf("Nothing in the charger", ""), c.best(setOf("b"), now)!!.let { listOf(it.title("23:59"), it.why()) })
+        c.got("b", text(5), now)
+        assertEquals("In the charger", c.best(setOf("b"), now)!!.title("23:59"))
+    }
+
     @Test fun theOneThatHearsTheCharger() {
         var store = ""
         val c = Chargers({ store }, { store = it })

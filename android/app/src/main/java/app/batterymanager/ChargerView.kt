@@ -21,6 +21,7 @@ class ChargerView(context: Context, private val open: (Slot) -> Unit) : LinearLa
     private val title = text(16f).apply { gravity = Gravity.CENTER }
     // before the rows: they need it
     private val plain = title.currentTextColor
+    private val why = text(14f).apply { alpha = DIM; gravity = Gravity.CENTER }
     private val rows = List(6) { Row() }
     private val empty = text(14f).apply { alpha = DIM; gravity = Gravity.CENTER }
     private val tip = text(14f).apply { alpha = DIM; gravity = Gravity.CENTER; text = "Tap a battery to see its curves" }
@@ -28,6 +29,7 @@ class ChargerView(context: Context, private val open: (Slot) -> Unit) : LinearLa
     init {
         orientation = VERTICAL
         addView(title, LayoutParams(-1, -2).apply { bottomMargin = px(4) })
+        addView(why, LayoutParams(-1, -2))
         rows.forEach { addView(it, LayoutParams(-1, -2).apply { topMargin = px(12) }) }
         addView(empty, LayoutParams(-1, -2).apply { topMargin = px(12) })
         addView(tip, LayoutParams(-1, -2).apply { topMargin = px(6) })
@@ -42,12 +44,9 @@ class ChargerView(context: Context, private val open: (Slot) -> Unit) : LinearLa
         val time = s.charger.heard?.let {
             DateUtils.formatDateTime(context, it, DateUtils.FORMAT_SHOW_TIME or if (DateUtils.isToday(it)) 0 else DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_ABBREV_MONTH)
         }
-        title.text = when {
-            s.live -> if (full.isEmpty()) "Nothing in the charger" else "In the charger"
-            s.connected -> "The computer doesn't hear the charger.\nThis was at $time:"
-            else -> "The computer isn't connected.\nThis was at $time:"
-        }
-        title.setTextColor(if (s.live) plain else ink("orange"))
+        title.text = s.title(time.orEmpty())
+        why.text = s.why()
+        why.visibility = if (s.live) GONE else VISIBLE
         rows.forEachIndexed { i, r -> r.show(full.getOrNull(i), s.live, s.connected) }
         val free = s.charger.slots.filter { it.empty }.map { it.slot }
         empty.visibility = if (free.isEmpty() || full.isEmpty()) GONE else VISIBLE
@@ -86,8 +85,9 @@ class ChargerView(context: Context, private val open: (Slot) -> Unit) : LinearLa
             // the computer has the curves
             setOnClickListener { open(s) }
             isClickable = connected
-            // what isn't true any more must not look as if it were
-            alpha = if (live) 1f else .6f
+            // what isn't true any more must not look as if it were: paler, and without colors
+            alpha = if (live) 1f else .5f
+            fun ink(name: String) = if (live) this@ChargerView.ink(name) else plain
             number.text = s.no?.toString() ?: "Which battery?"
             put(where, listOf("Slot ${s.slot}", s.name, s.place).filter { it.isNotEmpty() }.joinToString())
             put(label, s.label)

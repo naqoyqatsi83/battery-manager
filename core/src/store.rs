@@ -147,6 +147,8 @@ pub struct Store {
     told: HashMap<String, f64>,
     /// slot -> when it was last compared with the charges of other computers.
     compared: HashMap<String, f64>,
+    /// When it was last written down that the charger is empty.
+    empty: Option<f64>,
 }
 
 fn random_id() -> Result<String> {
@@ -239,6 +241,7 @@ impl Store {
             charger: None,
             told: HashMap::new(),
             compared: HashMap::new(),
+            empty: None,
         };
         s.reload()?;
         Ok(s)
@@ -789,7 +792,9 @@ impl Store {
 
     /// The last time the charger was heard on this computer.
     pub fn last_heard(&self) -> Result<Option<f64>> {
-        Ok(self.db.query_row("SELECT max(seen) FROM session WHERE device=?", [&self.device], |r| r.get(0))?)
+        let sql = "SELECT max(t) FROM (SELECT max(seen) AS t FROM session WHERE device=?1
+             UNION ALL SELECT max(CAST(value AS REAL)) FROM setting WHERE name LIKE 'empty %')";
+        Ok(self.db.query_row(sql, [&self.device], |r| r.get(0))?)
     }
 
     /// What was in the chargers of other computers, heard after `since`. Not when this computer has heard the same charger
@@ -798,7 +803,8 @@ impl Store {
         let sql = "SELECT s.id FROM session s LEFT JOIN fact c ON c.kind='session' AND c.id=s.id AND c.field='charger'
              WHERE s.device<>?1 AND s.ended IS NULL AND s.seen>?2 AND NOT EXISTS (
              SELECT 1 FROM session m JOIN fact d ON d.kind='session' AND d.id=m.id AND d.field='charger' AND d.value=c.value
-             WHERE m.device=?1 AND m.seen>s.seen)";
+             WHERE m.device=?1 AND m.seen>s.seen) AND NOT EXISTS (
+             SELECT 1 FROM setting e WHERE e.name='empty ' || trim(c.value, '\"') AND CAST(e.value AS REAL)>s.seen)";
         let ids: HashSet<String> = self.query(sql, params![self.device, since], |r| r.get(0))?.into_iter().collect();
         if ids.is_empty() {
             return Ok(Vec::new());
@@ -825,6 +831,7 @@ impl Store {
             for slot in &state.slots {
                 s.slot(t, slot, state)?;
             }
+            s.nothing_in(t, state)?;
             if s.open.values().any(|x| !before.contains(&x.id)) {
                 for (id, time, batteries) in
                     s.query("SELECT id, time, batteries FROM scan WHERE problem IS NOT NULL AND time > ?", [t - RETRY], scan_row)?
@@ -834,6 +841,18 @@ impl Store {
             }
             Ok(())
         })
+    }
+
+    /// An empty charger leaves no session. Without a note nobody would know after a start that it was heard, and the
+    /// batteries that another computer has seen in it before would still seem to be in.
+    fn nothing_in(&mut self, t: f64, state: &State) -> Result<()> {
+        if state.slots.iter().any(|x| x.occupied) {
+            self.empty = None;
+        } else if self.empty.is_none_or(|e| (t - e).abs() >= 30.0) {
+            self.set(&format!("empty {}", self.charger.as_deref().unwrap_or("-")), &t.to_string())?;
+            self.empty = Some(t);
+        }
+        Ok(())
     }
 
     fn slot(&mut self, t: f64, s: &Slot, state: &State) -> Result<()> {

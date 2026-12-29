@@ -56,7 +56,23 @@ class Charger(val slots: List<Slot>, val fresh: Boolean, val heard: Long?) {
 class Chargers(private val load: () -> String, private val save: (String) -> Unit) {
     private class Told(val at: Long, val text: String, val charger: Charger)
     /** `live`: this is how it is now. */
-    class Shown(val id: String, val charger: Charger, val live: Boolean, val connected: Boolean)
+    class Shown(val id: String, val charger: Charger, val live: Boolean, val connected: Boolean) {
+        /** What is old must not sound like now. `time`: when the charger was heard. */
+        fun title(time: String): String {
+            val empty = charger.slots.all { it.empty }
+            return when {
+                live -> if (empty) "Nothing in the charger" else "In the charger"
+                empty -> "The charger was empty, $time"
+                else -> "Last seen in the charger, $time"
+            }
+        }
+
+        fun why() = when {
+            live -> ""
+            connected -> "The computer doesn't hear the charger now."
+            else -> "The computer that saw this isn't connected."
+        }
+    }
 
     private val all = HashMap<String, Told>()
 
