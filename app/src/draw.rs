@@ -385,7 +385,9 @@ impl Curves {
                 p.set_plot_bounds_x(left..=right);
                 for (name, points, colors) in lines {
                     for (part, color) in parts(&colors[skip..]) {
-                        p.line(Line::new(*name, PlotPoints::from(points[skip..][part].to_vec())).color(color).width(2.0));
+                        let line = Line::new(*name, PlotPoints::from(points[skip..][part].to_vec())).color(color).width(2.0);
+                        // no bands for crowded points: they also fill the hours in which nobody listened
+                        p.line(line.allow_band(false));
                     }
                 }
             });
@@ -672,7 +674,7 @@ pub fn qr(ui: &mut Ui, text: &str, size: f32) {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::{BLUE, Curves, Dates, ORANGE, calm, extremes, nearest, parts};
     use battery_core::store::{Sample, Session};
     use chrono::TimeZone;
@@ -709,7 +711,7 @@ mod tests {
         assert!(parts(&[]).is_empty());
     }
 
-    fn session() -> Session {
+    pub fn session() -> Session {
         Session {
             id: "x".into(),
             device: String::new(),
