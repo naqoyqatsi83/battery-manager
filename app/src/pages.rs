@@ -608,6 +608,9 @@ impl App {
                     .desired_width(260.0)
                     .margin(vec2(10.0, 6.0)),
             );
+            if ui.button("Find a set").on_hover_text("Batteries that fit together, for a device that needs several").clicked() {
+                self.form = Form::set(&self.data, self.filter.sizes.iter().next());
+            }
             if ui.button("Types").clicked() {
                 self.form = Form::Types;
             }
@@ -834,6 +837,7 @@ impl App {
         if kind.is_none() {
             f.model = None;
         }
+        f.others.retain(|v| all.iter().any(|b| b.model.vendor.trim() == v));
         f.active &= all.iter().any(|b| b.retired);
         ui.horizontal_wrapped(|ui| {
             // only from the page Fleet: here the search does the same
@@ -841,6 +845,12 @@ impl App {
                 && ui.add(chip(true, format!("{} {}, {} mAh", m.vendor, m.name, m.rated).trim())).on_hover_text("Only this type").clicked()
             {
                 f.model = None;
+            }
+            if !f.others.is_empty() {
+                let names = f.others.iter().map(String::as_str).collect::<Vec<_>>().join(", ");
+                if ui.add(chip(true, "Other vendors")).on_hover_text(names).clicked() {
+                    f.others.clear();
+                }
             }
             if sizes.len() > 1 {
                 for s in sizes {
@@ -887,6 +897,10 @@ impl App {
                         ui.selectable_value(chosen, Some(v), name);
                     }
                 });
+            }
+            // one vendor instead of the small ones: both together would often find nothing
+            if f.vendor.is_some() {
+                f.others.clear();
             }
             if f.on() {
                 let n = all.iter().filter(|b| f.fits(b, places, capacities)).count();
@@ -1408,6 +1422,8 @@ impl Health {
 pub struct Filter {
     sizes: BTreeSet<String>,
     vendor: Option<String>,
+    /// Any of these vendors: the small ones, that share a part of the cake.
+    others: BTreeSet<String>,
     tech: Option<String>,
     place: Option<String>,
     inside: bool,
@@ -1429,6 +1445,9 @@ impl Filter {
     pub fn vendor(vendor: &str) -> Filter {
         Filter { vendor: Some(vendor.into()), ..Filter::active() }
     }
+    pub fn others<'a>(vendors: impl Iterator<Item = &'a str>) -> Filter {
+        Filter { others: vendors.map(String::from).collect(), ..Filter::active() }
+    }
     pub fn model(id: &str) -> Filter {
         Filter { model: Some(id.into()), ..Filter::active() }
     }
@@ -1442,6 +1461,7 @@ impl Filter {
         self.inside
             || self.active
             || !self.sizes.is_empty()
+            || !self.others.is_empty()
             || self.health.is_some()
             || [&self.vendor, &self.tech, &self.place, &self.model].iter().any(|f| f.is_some())
     }
@@ -1449,6 +1469,7 @@ impl Filter {
         let same = |want: &Option<String>, is: &str| want.as_ref().is_none_or(|w| w == is.trim());
         (self.sizes.is_empty() || self.sizes.contains(&b.model.size))
             && same(&self.vendor, &b.model.vendor)
+            && (self.others.is_empty() || self.others.contains(b.model.vendor.trim()))
             && same(&self.tech, &b.model.tech)
             && same(&self.place, &b.place)
             && same(&self.model, &b.model.id)

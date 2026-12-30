@@ -114,11 +114,12 @@ class BatteriesPage(context: Context, private val batteries: Batteries, private 
         chips.removeAllViews()
         // only from the page Fleet: here the search does the same
         filter.kind?.let { chip(it, true) { pick(filter.copy(kind = null)) } }
+        if (filter.others.isNotEmpty()) chip("Other vendors", true) { pick(filter.copy(others = emptySet())) }
         if (c.sizes.size > 1) c.sizes.forEach { s -> chip(s, s in filter.sizes) { pick(filter.size(s)) } }
         if (c.inside) chip("In a charger", filter.inside) { pick(filter.copy(inside = !filter.inside)) }
         if (c.retired) chip("Without retired", filter.active) { pick(filter.copy(active = !filter.active)) }
         menu("Any health", c.healths.map { it.word }, filter.health?.word) { word -> pick(filter.copy(health = Health.entries.find { it.word == word })) }
-        menu("All vendors", c.vendors, filter.vendor) { pick(filter.copy(vendor = it)) }
+        menu("All vendors", c.vendors, filter.vendor) { pick(filter.copy(vendor = it, others = emptySet())) }
         menu("All types", c.techs, filter.tech) { pick(filter.copy(tech = it)) }
         menu("Used anywhere", c.places, filter.place) { pick(filter.copy(place = it)) }
     }

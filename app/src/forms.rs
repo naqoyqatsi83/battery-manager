@@ -1,6 +1,7 @@
 //! The windows in the window: adding, editing, choosing.
-use crate::draw::{ORANGE, RED, dim, duration, strong_button};
+use crate::draw::{BLUE, GREEN, ORANGE, RED, card, dim, duration, strong_button};
 use crate::pages::{chip, end, hit, label, tech};
+use crate::sets::{self, Want};
 use crate::stickers::{HOW, Paper, Sheet};
 use crate::{App, Data};
 use battery_core::store::{Battery, Model, SIZES, Session, TECHS};
@@ -35,6 +36,8 @@ pub enum Form {
     Edit(Box<Battery>),
     /// What several batteries are used in: their ids, and the text.
     UsedIn(Vec<String>, String),
+    /// Batteries that fit together.
+    Set(Want),
     Types,
     Type(Box<Model>),
     /// Make stickers.
@@ -102,6 +105,14 @@ impl Form {
         // what they have in common already
         let same = all.first().filter(|a| all.iter().all(|b| b.place == a.place)).map(|b| b.place.clone());
         Form::UsedIn(all.iter().map(|b| b.id.clone()).collect(), same.unwrap_or_default())
+    }
+
+    /// Without a size: the one with the most batteries that are measured and free.
+    pub fn set(d: &Data, size: Option<&String>) -> Form {
+        let free = |s: &&str| sets::left(&d.batteries, &d.capacities, s).free;
+        // of several with as many the first one
+        let most = SIZES.into_iter().rev().max_by_key(free).unwrap_or("AA");
+        Form::Set(Want { size: size.map_or(most.into(), String::clone), count: 2, used: false })
     }
 
     pub fn edit(b: &Battery) -> Form {
@@ -471,6 +482,119 @@ impl App {
                 }
                 ui.label(RichText::new("It can be put back from History > Removed.").color(dim(ui)));
                 foot(ui, Some("Remove"), false, &self.problem)
+            }
+            Form::Set(want) => {
+                let sizes: Vec<&str> =
+                    SIZES.into_iter().filter(|s| *s == want.size || self.data.batteries.iter().any(|b| b.model.size == *s)).collect();
+                title(ui, "Find a set");
+                ui.label(
+                    RichText::new("In a device with several batteries the weakest one is empty first, and the others can damage it. These hold about the same.")
+                        .color(dim(ui)),
+                );
+                ui.add_space(4.0);
+                grid(ui, "set", |ui| {
+                    row(ui, "Size", |ui| {
+                        ui.horizontal(|ui| {
+                            for s in sizes {
+                                if ui.add(chip(want.size == s, s)).clicked() {
+                                    want.size = s.into();
+                                }
+                            }
+                        });
+                    });
+                    row(ui, "How many", |ui| {
+                        ui.horizontal(|ui| {
+                            for n in [2, 3, 4, 5, 6, 8, 10] {
+                                let r = ui.add(chip(want.count == n, &n.to_string()));
+                                r.widget_info(|| {
+                                    egui::WidgetInfo::selected(egui::Role::Button, true, want.count == n, format!("{n} batteries"))
+                                });
+                                if r.clicked() {
+                                    want.count = n;
+                                }
+                            }
+                        });
+                    });
+                    row(ui, "", |ui| drop(ui.checkbox(&mut want.used, "Also those that are used in something")));
+                });
+                let mut act = Act::Stay;
+                let found = sets::find(&self.data.batteries, &self.data.capacities, want);
+                let left = sets::left(&self.data.batteries, &self.data.capacities, &want.size);
+                // always as high: otherwise the buttons above would move with every click
+                let high = (ui.ctx().content_rect().height() - 440.0).clamp(120.0, 340.0);
+                egui::ScrollArea::vertical().max_height(high).min_scrolled_height(high).auto_shrink(false).show(ui, |ui| {
+                    ui.spacing_mut().item_spacing.y = 8.0;
+                    if found.is_empty() {
+                        let n = left.free + if want.used { left.used } else { 0 };
+                        let text = match n {
+                            n if n >= want.count => format!("There aren't {} of the same technology.", want.count),
+                            0 => format!("No {} battery is measured{}.", want.size, if want.used { "" } else { " and free" }),
+                            1 => format!("Only 1 {} battery is measured{}.", want.size, if want.used { "" } else { " and free" }),
+                            n => format!("Only {n} {} batteries are measured{}.", want.size, if want.used { "" } else { " and free" }),
+                        };
+                        ui.label(RichText::new(text).color(ORANGE));
+                    }
+                    for s in &found {
+                        let all: Vec<&Battery> = s.ids.iter().filter_map(|id| self.data.battery(Some(id))).collect();
+                        let numbers = all.iter().map(|b| b.no.to_string()).collect::<Vec<_>>();
+                        card(ui).inner_margin(12).show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            ui.horizontal_top(|ui| {
+                                let width = ui.available_width() - 110.0;
+                                ui.allocate_ui_with_layout(vec2(width, 0.0), Layout::top_down(Align::Min), |ui| {
+                                    ui.set_width(width);
+                                    ui.spacing_mut().item_spacing.y = 3.0;
+                                    ui.label(RichText::new(numbers.join("   ")).size(20.0).strong());
+                                    let (color, word) = match s.apart() {
+                                        x if x <= sets::GOOD => (GREEN, "they fit well"),
+                                        x if x <= sets::FAIR => (ORANGE, "still all right"),
+                                        _ => (RED, "too far apart, better don't use them together"),
+                                    };
+                                    ui.label(RichText::new(format!("{:.0} % apart, {word}", s.apart() * 100.0)).color(color));
+                                    let types: BTreeSet<String> = all.iter().map(|b| label(b)).collect();
+                                    ui.label(
+                                        RichText::new(format!(
+                                            "{:.0} to {:.0} mAh, {}",
+                                            s.low,
+                                            s.high,
+                                            types.into_iter().collect::<Vec<_>>().join(" and ")
+                                        ))
+                                        .color(dim(ui)),
+                                    );
+                                    let places: BTreeSet<&str> = all.iter().map(|b| b.place.trim()).filter(|p| !p.is_empty()).collect();
+                                    if !places.is_empty() {
+                                        ui.label(
+                                            RichText::new(format!("now in: {}", places.into_iter().collect::<Vec<_>>().join(", ")))
+                                                .color(BLUE),
+                                        );
+                                    }
+                                });
+                                ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
+                                    let r = ui.button("Take them");
+                                    r.widget_info(|| {
+                                        egui::WidgetInfo::labeled(egui::Role::Button, true, format!("Take {}", numbers.join(", ")))
+                                    });
+                                    if r.clicked() {
+                                        act = Act::Open(Form::used_in(&self.data, &s.ids.iter().cloned().collect()));
+                                    }
+                                });
+                            });
+                        });
+                    }
+                });
+                let mut out = Vec::new();
+                if left.unknown > 0 {
+                    out.push(format!("{} not measured yet", left.unknown));
+                }
+                if left.used > 0 && !want.used {
+                    out.push(format!("{} used in something", left.used));
+                }
+                // the line stays, also if there is nothing to say
+                let text = if out.is_empty() { " ".into() } else { format!("Left out: {}.", out.join(", ")) };
+                ui.label(RichText::new(text).color(dim(ui)));
+                match (act, foot(ui, None, false, &self.problem)) {
+                    (Act::Stay, a) | (a, _) => a,
+                }
             }
             Form::Types => {
                 title(ui, "Types");

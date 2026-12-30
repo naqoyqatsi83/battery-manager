@@ -33,6 +33,7 @@ class Fleet(all: List<Battery>) {
     val vendors: List<Slice>
     /** What is in the part of the others. */
     val others: List<String>
+    val small: Set<String>
 
     /** The best first, those that nobody has measured at the end. */
     val kinds = used.groupBy { it.kind }.map { (key, some) ->
@@ -51,6 +52,7 @@ class Fleet(all: List<Battery>) {
         val rest = sorted.drop(own)
         vendors = sorted.take(own).mapIndexed { i, (name, n) -> Slice(name, n, i) } + if (rest.isEmpty()) emptyList() else listOf(Slice("others", rest.sumOf { it.second }, null))
         others = rest.map { (name, n) -> "$name $n" }
+        small = rest.map { it.first }.toSet()
     }
 
     companion object {

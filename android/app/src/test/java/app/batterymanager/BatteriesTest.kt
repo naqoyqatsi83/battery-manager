@@ -97,9 +97,14 @@ class BatteriesTest {
     }
 
     @Test fun manyVendors() {
-        val f = Fleet((1..7).flatMap { v -> (1..v).map { some(v * 10 + it, "V$v", "AA", null) } })
+        val all = (1..7).flatMap { v -> (1..v).map { some(v * 10 + it, "V$v", "AA", null) } }
+        val f = Fleet(all)
         assertEquals(listOf("V7" to 0, "V6" to 1, "V5" to 2, "V4" to 3, "others" to null), f.vendors.map { it.name to it.place })
         assertEquals(6 to listOf("V3 3", "V2 2", "V1 1"), f.vendors.last().count to f.others)
+        // a tap on the others shows just these, as long as there are any
+        val small = Filter(others = f.small, active = true)
+        assertEquals(listOf(11, 21, 22, 31, 32, 33), all.filter(small.among(Choices(all, true))::fits).map { it.no })
+        assertEquals(Filter(), small.among(Choices(listOf(all.last()), true)))
         // 7, 6, 5, 4 and 6 of 28, from the top
         assertEquals(listOf("V7", "V6", "others", "others"), listOf(0f, .26f, .8f, .99f).map { Fleet.under(f.vendors, it)?.name })
         assertNull(Fleet.under(emptyList(), .5f))
