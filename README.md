@@ -22,6 +22,7 @@ good.
 - **The charger at a glance:** what is in which slot, how far it is, and when it is ready
 - **Compare batteries:** Ctrl + click on several slots shows their curves one below the other
 - **Every battery has a life:** its measured capacity in percent, how it ages, and all its charges with their curves
+- **The whole fleet on one page:** how many are good, which types last, and which batteries still have to be measured
 - **No typing:** small stickers on the batteries, one look with the phone's camera, and it knows which one is in which slot.
   The phone asks by itself when something new is in the charger, and tells when the batteries are finished
 - **The charger on the phone:** the app shows live what is in the charger, how far it is, and when it is ready
@@ -36,6 +37,8 @@ good.
 ![All batteries](docs/batteries.png)
 
 ![One battery](docs/battery.png)
+
+![All batteries together](docs/fleet.png)
 
 *The batteries in the pictures are made up. `battery-manager --demo` shows the same.*
 

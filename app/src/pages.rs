@@ -42,9 +42,13 @@ pub fn end(s: &Session) -> (&'static str, Option<Color32>) {
 impl App {
     pub fn top(&mut self, ui: &mut Ui) {
         ui.horizontal(|ui| {
-            for (page, name) in
-                [(Page::Charger, "Charger"), (Page::Batteries, "Batteries"), (Page::History, "History"), (Page::Settings, "Settings")]
-            {
+            for (page, name) in [
+                (Page::Charger, "Charger"),
+                (Page::Batteries, "Batteries"),
+                (Page::Fleet, "Fleet"),
+                (Page::History, "History"),
+                (Page::Settings, "Settings"),
+            ] {
                 let on = self.page == page;
                 let text = RichText::new(name).size(17.0);
                 let b = ui.add(egui::Button::new(if on { text } else { text.color(dim(ui)) }).frame_when_inactive(false));
@@ -613,8 +617,13 @@ impl App {
         });
         let places = self.in_chargers();
         self.filters(ui, &places);
-        let mut seen: Vec<Battery> =
-            self.data.batteries.iter().filter(|b| hit(b, &self.find) && self.filter.fits(b, &places)).cloned().collect();
+        let mut seen: Vec<Battery> = self
+            .data
+            .batteries
+            .iter()
+            .filter(|b| hit(b, &self.find) && self.filter.fits(b, &places, &self.data.capacities))
+            .cloned()
+            .collect();
         if seen.is_empty() {
             let text = if self.data.batteries.is_empty() {
                 "No batteries yet. Add some, or put one into the charger and tell which one it is."
@@ -816,7 +825,23 @@ impl App {
         f.sizes.retain(|s| sizes.contains(&&**s));
         let lists =
             [("all vendors", some(|b| &b.model.vendor)), ("all types", some(|b| &b.model.tech)), ("used anywhere", some(|b| &b.place))];
+        let capacities = &self.data.capacities;
+        let healths: Vec<Health> =
+            Health::ALL.into_iter().filter(|h| all.iter().any(|b| !b.retired && Health::of(b, capacities) == Some(*h))).collect();
+        // measured or deleted in the meantime
+        f.health = f.health.filter(|h| healths.contains(h));
+        let kind = f.model.as_ref().and_then(|id| all.iter().find(|b| b.model.id == *id)).map(|b| &b.model);
+        if kind.is_none() {
+            f.model = None;
+        }
+        f.active &= all.iter().any(|b| b.retired);
         ui.horizontal_wrapped(|ui| {
+            // only from the page Fleet: here the search does the same
+            if let Some(m) = kind
+                && ui.add(chip(true, format!("{} {}, {} mAh", m.vendor, m.name, m.rated).trim())).on_hover_text("Only this type").clicked()
+            {
+                f.model = None;
+            }
             if sizes.len() > 1 {
                 for s in sizes {
                     let on = f.sizes.contains(s);
@@ -827,6 +852,21 @@ impl App {
             }
             if (f.inside || !places.is_empty()) && ui.add(chip(f.inside, "In a charger")).clicked() {
                 f.inside = !f.inside;
+            }
+            if all.iter().any(|b| b.retired) && ui.add(chip(f.active, "Without retired")).clicked() {
+                f.active = !f.active;
+            }
+            if healths.len() > 1 || f.health.is_some() {
+                let text = match f.health {
+                    Some(h) => RichText::new(h.name()).color(BLUE).strong(),
+                    None => RichText::new("any health"),
+                };
+                egui::ComboBox::from_id_salt("health").selected_text(text).show_ui(ui, |ui| {
+                    ui.selectable_value(&mut f.health, None, "any health");
+                    for h in healths {
+                        ui.selectable_value(&mut f.health, Some(h), h.name());
+                    }
+                });
             }
             for ((every, values), chosen) in lists.into_iter().zip([&mut f.vendor, &mut f.tech, &mut f.place]) {
                 // changed or deleted in the meantime
@@ -849,7 +889,7 @@ impl App {
                 });
             }
             if f.on() {
-                let n = all.iter().filter(|b| f.fits(b, places)).count();
+                let n = all.iter().filter(|b| f.fits(b, places, capacities)).count();
                 ui.label(RichText::new(format!("{n} of {}", all.len())).color(BLUE));
                 if ui.button("Show all").clicked() {
                     f = Filter::default();
@@ -1329,6 +1369,40 @@ struct Inside {
     why: &'static str,
 }
 
+/// How good a battery is, by what it holds. The limits are those of the colors.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Health {
+    Good,
+    Weak,
+    Worn,
+    Unknown,
+}
+
+impl Health {
+    pub const ALL: [Health; 4] = [Health::Good, Health::Weak, Health::Worn, Health::Unknown];
+
+    /// None: this charger can't measure it.
+    pub fn of(b: &Battery, capacities: &HashMap<String, f64>) -> Option<Health> {
+        if b.model.tech == "Li-ion" {
+            return None;
+        }
+        Some(match capacities.get(&b.id).map(|c| health(c / b.model.rated as f64).0) {
+            None => Health::Unknown,
+            Some(GREEN) => Health::Good,
+            Some(ORANGE) => Health::Weak,
+            Some(_) => Health::Worn,
+        })
+    }
+    pub fn name(self) -> &'static str {
+        match self {
+            Health::Good => "good",
+            Health::Weak => "weak",
+            Health::Worn => "worn out",
+            Health::Unknown => "not measured",
+        }
+    }
+}
+
 /// Which batteries the list shows, besides the search. Nothing chosen: all.
 #[derive(Default)]
 pub struct Filter {
@@ -1337,19 +1411,50 @@ pub struct Filter {
     tech: Option<String>,
     place: Option<String>,
     inside: bool,
+    /// Without the retired ones. With a health they are never there: nobody has to measure them.
+    active: bool,
+    health: Option<Health>,
+    /// Id of the type.
+    model: Option<String>,
+}
+
+/// What the page Fleet opens. It doesn't count retired batteries.
+impl Filter {
+    pub fn active() -> Filter {
+        Filter { active: true, ..Default::default() }
+    }
+    pub fn size(size: &str) -> Filter {
+        Filter { sizes: [size.to_string()].into(), ..Filter::active() }
+    }
+    pub fn vendor(vendor: &str) -> Filter {
+        Filter { vendor: Some(vendor.into()), ..Filter::active() }
+    }
+    pub fn model(id: &str) -> Filter {
+        Filter { model: Some(id.into()), ..Filter::active() }
+    }
+    pub fn health(h: Health) -> Filter {
+        Filter { health: Some(h), ..Filter::active() }
+    }
 }
 
 impl Filter {
     fn on(&self) -> bool {
-        self.inside || !self.sizes.is_empty() || self.vendor.is_some() || self.tech.is_some() || self.place.is_some()
+        self.inside
+            || self.active
+            || !self.sizes.is_empty()
+            || self.health.is_some()
+            || [&self.vendor, &self.tech, &self.place, &self.model].iter().any(|f| f.is_some())
     }
-    fn fits(&self, b: &Battery, places: &HashMap<String, Inside>) -> bool {
+    fn fits(&self, b: &Battery, places: &HashMap<String, Inside>, capacities: &HashMap<String, f64>) -> bool {
         let same = |want: &Option<String>, is: &str| want.as_ref().is_none_or(|w| w == is.trim());
         (self.sizes.is_empty() || self.sizes.contains(&b.model.size))
             && same(&self.vendor, &b.model.vendor)
             && same(&self.tech, &b.model.tech)
             && same(&self.place, &b.place)
+            && same(&self.model, &b.model.id)
             && (!self.inside || places.contains_key(&b.id))
+            && (!self.active || !b.retired)
+            && self.health.is_none_or(|h| !b.retired && Health::of(b, capacities) == Some(h))
     }
 }
 
