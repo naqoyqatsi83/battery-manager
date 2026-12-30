@@ -17,6 +17,11 @@ What is new for the people who use it. The files are on the
 - **Batteries, more filters:** by health, also those that aren't measured yet, and without the retired ones. In the window and in
   the app (#51)
 
+### Fixed
+
+- **9 V batteries:** current and capacity were shown 10 times too high. What was recorded before gets corrected by itself, also
+  when it comes from another computer. Update all computers that share a history (#35)
+
 ### Changed
 
 - **Linux, updates:** an update closes the window and starts the recorder again, like on Windows. Before, the old program ran on

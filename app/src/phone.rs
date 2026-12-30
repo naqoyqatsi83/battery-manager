@@ -104,7 +104,14 @@ pub fn battery(b: &Battery, sessions: &[Session], with: Option<f64>, dates: Date
     let newest = sessions.iter().find_map(|s| Some((s.started, s.capacity?)));
     fact("Type", format!("{}, {} mAh, {}", b.model.size, b.model.rated, tech(&b.model.tech)));
     if let Some((t, _)) = newest {
-        fact("Measured", format!("{}{}", dates.when(t), with.map(|a| format!(", with {a:.2} A")).unwrap_or_default()));
+        fact(
+            "Measured",
+            format!(
+                "{}{}",
+                dates.when(t),
+                with.map(|a| format!(", with {}", crate::draw::amps(a, b.model.size == "9V"))).unwrap_or_default()
+            ),
+        );
     }
     let into: f64 = sessions.iter().map(|s| s.charged).sum();
     let charges = count(b, sessions.iter().filter(|s| s.counts(b.model.rated)).count());

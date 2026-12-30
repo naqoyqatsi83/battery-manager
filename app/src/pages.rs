@@ -412,7 +412,7 @@ impl App {
                         }
                         if let Some(s) = live {
                             let color = if b.as_ref().is_some_and(|b| hurried(b, s)) { ORANGE } else { dim(ui) };
-                            ui.label(RichText::new(format!("{:.2} V, {:.2} A", s.volts, s.amps)).small().color(color));
+                            ui.label(RichText::new(format!("{:.2} V, {}", s.volts, draw::amps(s.amps, block))).small().color(color));
                         }
                         let program = cur
                             .program
@@ -969,7 +969,7 @@ impl App {
                         let (color, word) = health(part);
                         ui.label(RichText::new(percent(part)).size(44.0).strong().color(color));
                         ui.label(format!("{word}: holds {c:.0} of {} mAh", b.model.rated));
-                        let with = with.map(|a| format!(", discharged with {a:.2} A")).unwrap_or_default();
+                        let with = with.map(|a| format!(", discharged with {}", draw::amps(a, b.model.size == "9V"))).unwrap_or_default();
                         ui.label(RichText::new(format!("measured {}{with}", self.data.dates.when(t))).color(dim(ui)));
                     }
                     None => {
