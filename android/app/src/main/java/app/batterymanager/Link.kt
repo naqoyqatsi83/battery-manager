@@ -178,6 +178,8 @@ class Link private constructor(private val app: Context) : Waiting.Events {
         vpn = try { wifi?.bindSocket(socket); false } catch (e: IOException) { Log.i("Batteries", "not tied to the Wi-Fi: $e"); true }
     }
     override fun awake() = lock.acquire(5000)
+    // a moment more, for what was left to the main thread. A new time replaces the one before
+    override fun rest() = lock.acquire(300)
     override fun met(id: String, name: String) {
         computers.met(id, name, System.currentTimeMillis() / 1000)
         fits.remove(id); words.remove(id)

@@ -19,7 +19,6 @@ import android.view.HapticFeedbackConstants
 import android.view.View
 import android.view.WindowInsets
 import android.view.WindowInsetsController
-import android.view.WindowManager
 import android.widget.Button
 import android.widget.CheckBox
 import android.widget.FrameLayout
@@ -81,7 +80,6 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
         actionBar?.hide()
-        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         val dp = resources.displayMetrics.density
         val space = (16 * dp).toInt()
         val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER; setPadding(space, 0, space, 0) }
@@ -107,6 +105,8 @@ class MainActivity : ComponentActivity() {
         hint = text(18f).apply { setBackgroundColor(0xB0000000.toInt()); setTextColor(0xFFFFFFFF.toInt()) }
         scanner = FrameLayout(this).apply {
             visibility = View.GONE
+            // only while it is seen: the other pages may be left open, and the screen goes off as always
+            keepScreenOn = true
             setBackgroundColor(0xFF000000.toInt())
             addView(preview)
             marks = Marks(context).also { addView(it, FrameLayout.LayoutParams(-1, -1)) }
