@@ -26,10 +26,10 @@ abstract class Page(context: Context) : LinearLayout(context) {
     protected val dp = resources.displayMetrics.density
     protected fun px(x: Int) = (x * dp).toInt()
     protected fun text(size: Float) = TextView(context).apply { textSize = size }
-    protected fun button(name: String, action: () -> Unit) = Pill(context, name, action = action)
+    protected fun button(name: String, action: () -> Unit) = Push(context, name, action = action)
     /** The one that somebody most likely wants here. */
-    protected fun first(name: String, action: () -> Unit) = Pill(context, name, Pill.Kind.MAIN, action = action)
-    protected fun buttons(vararg all: Button) = Pill.row(context, *all).apply { setPadding(px(12), px(8), px(12), px(8)) }
+    protected fun first(name: String, action: () -> Unit) = Push(context, name, Push.Kind.MAIN, action = action)
+    protected fun buttons(vararg all: Button) = Push.row(context, *all).apply { setPadding(px(12), px(8), px(12), px(8)) }
 
     /** Something to tap has to look like it: a surface of its own that answers to the finger. */
     protected fun surface(color: Int, ink: Int, round: Int, line: Int = 0): RippleDrawable {

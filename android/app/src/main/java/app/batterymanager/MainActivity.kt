@@ -85,12 +85,12 @@ class MainActivity : ComponentActivity() {
         big = text(30f).also(box::addView)
         detail = text(18f).also(box::addView)
         inside = ChargerView(this) { curves.open(it); opened() }.also { box.addView(it, LinearLayout.LayoutParams(-1, -2)) }
-        charger = Pill(this, "Scan the charger", Pill.Kind.MAIN, 20f) { scan(true) }
-        pair = Pill(this, "Pair with a computer", Pill.Kind.MAIN, 20f) { scan(false) }
-        drawer = Pill(this, "Batteries") { list.open(); opened() }
-        together = Pill(this, "Fleet") { fleet.open(); opened() }
-        choices = Pill(this, "Settings") { settings.open(); opened() }
-        box.addView(Pill.row(this, drawer, together, choices), LinearLayout.LayoutParams(-1, -2).apply { topMargin = space; bottomMargin = space / 2 })
+        charger = Push(this, "Scan the charger", Push.Kind.MAIN, 20f) { scan(true) }
+        pair = Push(this, "Pair with a computer", Push.Kind.MAIN, 20f) { scan(false) }
+        drawer = Push(this, "Batteries") { list.open(); opened() }
+        together = Push(this, "Fleet") { fleet.open(); opened() }
+        choices = Push(this, "Settings") { settings.open(); opened() }
+        box.addView(Push.row(this, drawer, together, choices), LinearLayout.LayoutParams(-1, -2).apply { topMargin = space; bottomMargin = space / 2 })
         box.addView(pair, LinearLayout.LayoutParams(-2, -2).apply { bottomMargin = space })
 
         preview = PreviewView(this)
@@ -102,10 +102,10 @@ class MainActivity : ComponentActivity() {
             setBackgroundColor(0xFF000000.toInt())
             addView(preview)
             marks = Marks(context).also { addView(it, FrameLayout.LayoutParams(-1, -1)) }
-            done = Pill(context, "", Pill.Kind.MAIN, 20f, ::keep)
+            done = Push(context, "", Push.Kind.MAIN, 20f, ::keep)
             addView(LinearLayout(context).apply {
                 orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
-                other = Pill(context, "Other way round", Pill.Kind.OVER) {
+                other = Push(context, "Other way round", Push.Kind.OVER) {
                     scan.turn()
                     seen(scan.live, scan.best, scan.unsure)
                 }
@@ -113,7 +113,7 @@ class MainActivity : ComponentActivity() {
                 addView(other, LinearLayout.LayoutParams(-2, -2).apply { bottomMargin = space })
                 addView(hint, LinearLayout.LayoutParams(-1, -2))
             }, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
-            light = Pill(context, "Light on", Pill.Kind.OVER) { shine(!lit) }
+            light = Push(context, "Light on", Push.Kind.OVER) { shine(!lit) }
             if (!packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_FLASH)) light.visibility = View.GONE
             addView(light, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.END).apply { setMargins(space, space, space, space) })
         }

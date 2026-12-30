@@ -62,7 +62,7 @@ class SettingsPage(context: Context, private val link: Link, private val follow:
             if (link.connected(one.id)) setTextColor(context.getColor(R.color.good)) else alpha = .7f
         })
         addView(words, LayoutParams(0, -2, 1f))
-        addView(Pill(context, "Remove", Pill.Kind.QUIET) { remove(one) }.apply { typeface = Typeface.DEFAULT; alpha = .7f; contentDescription = "Remove ${name(one)}" }, LayoutParams(-2, -2).apply { marginStart = px(10) })
+        addView(Push(context, "Remove", Push.Kind.QUIET) { remove(one) }.apply { typeface = Typeface.DEFAULT; alpha = .7f; contentDescription = "Remove ${name(one)}" }, LayoutParams(-2, -2).apply { marginStart = px(10) })
     }
 
     fun open() { visibility = VISIBLE; scroll.scrollTo(0, 0); show() }

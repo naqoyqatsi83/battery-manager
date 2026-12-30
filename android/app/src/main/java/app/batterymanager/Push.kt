@@ -13,7 +13,7 @@ import android.widget.LinearLayout
 
 /** All buttons of the app. MAIN: what somebody most likely wants here, at most one on a page. QUIET: only words, for what is hardly ever needed. OVER: on the camera's picture. */
 @SuppressLint("ViewConstructor")
-class Pill(context: Context, name: String, kind: Kind = Kind.CALM, size: Float = 15f, action: () -> Unit) : Button(context) {
+class Push(context: Context, name: String, kind: Kind = Kind.CALM, size: Float = 15f, action: () -> Unit) : Button(context) {
     enum class Kind { MAIN, CALM, QUIET, OVER }
 
     init {
@@ -33,7 +33,8 @@ class Pill(context: Context, name: String, kind: Kind = Kind.CALM, size: Float =
             Kind.QUIET -> 0
             Kind.OVER -> 0xD0202428.toInt()
         }
-        fun shape(color: Int) = GradientDrawable().apply { setColor(color); cornerRadius = 26 * dp }
+        // the corners of the cards. Round are only the filters: something to switch on and off
+        fun shape(color: Int) = GradientDrawable().apply { setColor(color); cornerRadius = 14 * dp }
         text = name
         textSize = size
         typeface = Typeface.DEFAULT_BOLD
