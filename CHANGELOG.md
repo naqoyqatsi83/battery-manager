@@ -10,7 +10,9 @@ What is new for the people who use it. The files are on the
 - **Fleet, a page about all batteries together:** how many there are and how good they are, cakes of the sizes and the vendors,
   the types from the best to the worst, and a small tile for every single battery. A click opens the list with exactly these
   batteries. Retired ones don't count (#53)
-- **Batteries, more filters:** by health, also those that aren't measured yet, and without the retired ones (#51)
+- **Phone, Fleet:** the same in the app, a bit simpler. Without the computer it shows the last list
+- **Batteries, more filters:** by health, also those that aren't measured yet, and without the retired ones. In the window and in
+  the app (#51)
 
 ### Changed
 

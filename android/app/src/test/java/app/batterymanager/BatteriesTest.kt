@@ -66,6 +66,62 @@ class BatteriesTest {
         assertEquals(Filter(vendor = "Acme"), Filter(setOf("AAA"), true, "Acme", place = "torch").among(Choices(listOf(all[1]), false)))
     }
 
+    private fun some(no: Int, vendor: String, size: String, held: Int?, retired: Boolean = false, tech: String = "NiMH"): Battery {
+        val health = when {
+            tech == "Li-ion" -> """"health":"not for this charger","color":"red","""
+            held == null -> ""
+            else -> """"health":"${held / 10} %","holds":"$held mAh","color":"${if (held >= 800) "green" else if (held >= 600) "orange" else "red"}","""
+        }
+        return Battery(org.json.JSONObject("""{$health"id":"b$no","no":$no,"name":"$vendor X","vendor":"$vendor","size":"$size","tech":"$tech","rated":1000,"retired":$retired}"""))
+    }
+
+    /** The same batteries as in the test of the window (fleet.rs), and the same numbers. */
+    private val fleet = listOf(
+        some(1, "Acme", "AAA", 500), some(2, "Acme", "AAA", 900), some(3, "Acme", "AAA", 700), some(4, "Volt", "AA", 800),
+        some(5, "Volt", "AA", 100, retired = true), some(6, "Volt Li", "AA", null, tech = "Li-ion"), some(7, "Zed", "AA", null),
+    )
+
+    @Test fun allTogether() {
+        val f = Fleet(fleet)
+        assertEquals(listOf(6, 1, 4, 5), listOf(f.count, f.retired, f.measured, f.possible))
+        // exactly 80 % is good, and the Li-ion battery is in no part
+        assertEquals(listOf(2, 1, 1, 1), Health.entries.map { f.health[it] })
+        assertEquals(listOf("AA" to 3, "AAA" to 3), f.sizes.map { it.name to it.count })
+        assertEquals(listOf("Acme" to 3, "Volt" to 1, "Volt Li" to 1, "Zed" to 1), f.vendors.map { it.name to it.count })
+        assertEquals(listOf("Volt X" to 80.0, "Acme X" to 70.0, "Volt Li X" to null, "Zed X" to null), f.kinds.map { it.name to it.middle })
+        assertEquals(listOf(true, true, false, true), f.kinds.map { it.possible })
+        assertEquals(listOf("AA" to listOf(4, 6, 7), "AAA" to listOf(2, 3, 1)), f.wall.map { (s, all) -> s to all.map { it.no } })
+        assertEquals("66 % and -", "${Fleet.share(2, 3)} and ${Fleet.share(0, 0)}")
+        val none = Fleet(emptyList())
+        assertEquals(listOf(0, 0, 0, 0), listOf(none.count, none.measured, none.vendors.size, none.kinds.size))
+    }
+
+    @Test fun manyVendors() {
+        val f = Fleet((1..7).flatMap { v -> (1..v).map { some(v * 10 + it, "V$v", "AA", null) } })
+        assertEquals(listOf("V7" to 0, "V6" to 1, "V5" to 2, "V4" to 3, "others" to null), f.vendors.map { it.name to it.place })
+        assertEquals(6 to listOf("V3 3", "V2 2", "V1 1"), f.vendors.last().count to f.others)
+        // 7, 6, 5, 4 and 6 of 28, from the top
+        assertEquals(listOf("V7", "V6", "others", "others"), listOf(0f, .26f, .8f, .99f).map { Fleet.under(f.vendors, it)?.name })
+        assertNull(Fleet.under(emptyList(), .5f))
+    }
+
+    @Test fun neverAnotherNumberThanTheComputer() {
+        fun part(health: Int, holds: String) = Battery(org.json.JSONObject("""{"id":"a","no":1,"rated":950,"health":"$health %","color":"orange","holds":"$holds"}""")).part!!
+        // 759.6 mAh are 79 %, but rounded to 760 they would be 80
+        assertEquals("79 %", Fleet.percent(part(79, "760 mAh")))
+        for (p in 0..110) assertEquals("$p %", Fleet.percent(part(p, "")))
+    }
+
+    @Test fun fromTheFleetToTheList() {
+        fun shown(f: Filter) = fleet.filter(f.among(Choices(fleet, true))::fits).map { it.no }
+        assertEquals(listOf(1, 2, 3, 4, 6, 7), shown(Filter(active = true)))
+        assertEquals(listOf(listOf(2, 4), listOf(3), listOf(1), listOf(7)), Health.entries.map { shown(Filter(health = it)) })
+        assertEquals(listOf(4), shown(Filter(kind = "Volt X, AA, 1000 mAh", active = true)))
+        assertEquals(listOf(4, 5), shown(Filter(kind = "Volt X, AA, 1000 mAh")))
+        // nothing there to choose it from
+        assertEquals(Filter(), Filter(health = Health.WEAK, kind = "gone", active = true).among(Choices(listOf(fleet[1]), true)))
+    }
+
     @Test fun oneBattery() {
         val text = """{"id":"b1","no":1,"name":"Acme","retired":true,"word":"good","health":"87 %","color":"green","holds":"2262 mAh","rated":2600,"life":[[500000,2300],[60,2262]],"facts":[["Type","AA"],["Note","x"]],
             "charges":[{"id":"s1","when":"today, 11:41","program":"Cycle","slot":"1","time":"3:35 h","numbers":"in 2419 mAh","held":null,"end":"still in","color":"blue"},
