@@ -30,6 +30,8 @@ class Waiting(private val phone: String, private val keys: () -> List<Computers.
         fun tie(socket: DatagramSocket) {}
         /** Something has arrived: keeps the phone awake until it is dealt with. */
         fun awake() {}
+        /** The message is dealt with: the phone may sleep again. */
+        fun rest() {}
         fun met(id: String, name: String) {}
         fun left(id: String) {}
         fun stranger() {}
@@ -111,7 +113,7 @@ class Waiting(private val phone: String, private val keys: () -> List<Computers.
                     while (true) {
                         val text = channel.open(read(input))
                         events.awake()
-                        events.message(id, text)?.let(t::send)
+                        try { events.message(id, text)?.let(t::send) } finally { events.rest() }
                     }
                 }
             } catch (_: IOException) {
