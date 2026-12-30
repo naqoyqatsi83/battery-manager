@@ -101,7 +101,7 @@ class FleetPage(
             for (h in Health.entries) addView(legend(ink(h), listOf(h.word, h.limits).filter { it.isNotEmpty() }.joinToString(), of(h), null, if (of(h) > 0) by(h) else null))
         }
         cake("Sizes", f.sizes) { Filter(setOf(it.name), active = true) }
-        cake("Vendors", f.vendors) { if (it.place == null) null else Filter(vendor = it.name, active = true) }.apply {
+        cake("Vendors", f.vendors) { if (it.place == null) Filter(others = f.small, active = true) else Filter(vendor = it.name, active = true) }.apply {
             if (f.others.isNotEmpty()) addView(write("Others: ${f.others.joinToString()}", 13f).apply { alpha = FADED; setPadding(0, px(8), 0, 0) })
         }
         card("Types, the best first").apply {

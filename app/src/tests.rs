@@ -596,6 +596,15 @@ fn the_whole_fleet() {
             w.click(&format!("Show: {name}"));
             assert!(count > 0 && w.app().page == Page::Batteries && w.sees(&format!("{count} of {all}")), "{name}: {count} of {all}");
         }
+        // the small vendors that share a part of the cake
+        w.click("Fleet");
+        w.click("Vendors: others");
+        let small =
+            w.app().data.batteries.iter().filter(|b| !b.retired && ["Ohm & Sons", "Zed"].contains(&b.model.vendor.as_str())).count();
+        assert!(small > 0 && w.app().page == Page::Batteries && w.sees(&format!("{small} of {all}")));
+        w.shot("others");
+        w.click("Other vendors");
+        assert!(!w.sees("Other vendors") && !w.sees(&format!("{small} of {all}")));
     }
 }
 

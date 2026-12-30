@@ -128,7 +128,8 @@ fn vendors(ui: &Ui, all: &[(String, usize)]) -> Vec<Slice> {
     if own < all.len() {
         let more = all[own..].iter().map(|(v, n)| format!("{v} {n}")).collect::<Vec<_>>().join(", ");
         let count = all[own..].iter().map(|x| x.1).sum();
-        slices.push(Slice { name: "others".into(), count, color: color(ui, PARTS.len()), more, open: None });
+        let open = Some(Filter::others(all[own..].iter().map(|x| x.0.as_str())));
+        slices.push(Slice { name: "others".into(), count, color: color(ui, PARTS.len()), more, open });
     }
     slices
 }
