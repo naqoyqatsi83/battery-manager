@@ -46,7 +46,9 @@ class MainActivity : ComponentActivity() {
     private lateinit var curves: CurvePage
     private lateinit var list: BatteriesPage
     private lateinit var one: BatteryPage
+    private lateinit var fleet: FleetPage
     private lateinit var drawer: Button
+    private lateinit var together: Button
     private lateinit var pair: Button
     private lateinit var charger: Button
     private lateinit var done: Button
@@ -91,7 +93,10 @@ class MainActivity : ComponentActivity() {
         charger = button(22f) { scan(true) }.apply { text = "Scan the charger" }
         pair = button(16f) { if (link.paired) computers() else scan(false) }
         drawer = button(16f) { list.open(); opened() }.apply { text = "Batteries" }
-        box.addView(LinearLayout(this).apply { gravity = Gravity.CENTER; addView(drawer); addView(pair) }, LinearLayout.LayoutParams(-2, -2).apply { topMargin = space })
+        together = button(16f) { fleet.open(); opened() }.apply { text = "Fleet" }
+        // three of them have to fit next to each other
+        listOf(drawer, together, pair).forEach { it.setPadding(space, space, space, space) }
+        box.addView(LinearLayout(this).apply { gravity = Gravity.CENTER; addView(drawer); addView(together); addView(pair) }, LinearLayout.LayoutParams(-2, -2).apply { topMargin = space })
         val choices = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         fun choice(name: String, action: (Boolean) -> Unit) = CheckBox(this).apply { text = name; textSize = 16f; setOnClickListener { action(isChecked) } }.also(choices::addView)
         background = choice("Tell me what happens in the charger") { link.background = it; if (it) allowNotices(); Listener.follow(this); show() }
@@ -135,10 +140,11 @@ class MainActivity : ComponentActivity() {
             addView(version, LinearLayout.LayoutParams(-1, -2))
         }
         list = BatteriesPage(this, link.batteries, link::list, { one.open(it); opened() }, { scan(true, true) }, ::goBack)
+        fleet = FleetPage(this, link.batteries, link::list, { list.shown }, { list.open(it); fleet.run(false); opened() }, { one.open(it); opened() }, ::goBack)
         one = BatteryPage(this, link::battery, { d, c -> curves.open(d, c); opened() }, ::goBack)
         curves = CurvePage(this, link::curve, ::goBack)
         setContentView(FrameLayout(this).apply {
-            listOf(page, list, one, curves).forEach { addView(it, FrameLayout.LayoutParams(-1, -1)) }
+            listOf(page, fleet, list, one, curves).forEach { addView(it, FrameLayout.LayoutParams(-1, -1)) }
             addView(scanner)
             setOnApplyWindowInsetsListener { v, i -> i.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.ime()).let { v.setPadding(it.left, it.top, it.right, it.bottom) }; i }
         })
@@ -164,14 +170,16 @@ class MainActivity : ComponentActivity() {
     private val back = object : OnBackPressedCallback(false) { override fun handleOnBackPressed() = goBack() }
 
     /** Is something over the first page? Then the back button closes that and not the app. */
-    private fun opened() { back.isEnabled = scanner.visibility == View.VISIBLE || curves.what != null || one.id != null || list.shown }
+    private fun opened() { back.isEnabled = scanner.visibility == View.VISIBLE || curves.what != null || one.id != null || list.shown || fleet.shown }
 
     private fun goBack() {
         when {
             scanner.visibility == View.VISIBLE -> scanned()
             curves.what != null -> curves.close()
             one.id != null -> one.close()
-            else -> list.close()
+            // the page Fleet can be behind the list: it goes on there
+            list.shown -> { list.close(); fleet.run(true) }
+            else -> fleet.close()
         }
         opened()
     }
@@ -179,7 +187,7 @@ class MainActivity : ComponentActivity() {
     private fun answer(word: String, text: String) = when (word) {
         "curve" -> curves.got(text)
         "battery" -> one.got(text)
-        else -> list.show()
+        else -> { list.show(); fleet.show() }
     }
 
     override fun onStart() {
@@ -189,7 +197,7 @@ class MainActivity : ComponentActivity() {
         link.reader = ::answer
         link.use(this)
         link.look(true)
-        curves.run(true); one.run(true); list.run(true)
+        curves.run(true); one.run(true); list.run(true); fleet.run(true)
         inside.postDelayed(clock, 5000)
         Listener.follow(this)
         show()
@@ -199,7 +207,7 @@ class MainActivity : ComponentActivity() {
         inside.removeCallbacks(clock)
         link.viewer = null
         link.reader = null
-        curves.run(false); one.run(false); list.run(false)
+        curves.run(false); one.run(false); list.run(false); fleet.run(false)
         link.look(false)
         link.watchers.remove(watch); link.leave(this); scanned(); super.onStop()
     }
@@ -224,7 +232,9 @@ class MainActivity : ComponentActivity() {
             else -> "It connects by itself when it is on and in the same network."
         }
         drawer.visibility = if (paired) View.VISIBLE else View.GONE
+        together.visibility = drawer.visibility
         list.connected(link.computer != null)
+        fleet.connected(link.computer != null)
         charger.visibility = if (paired) View.VISIBLE else View.GONE
         background.visibility = charger.visibility
         background.isChecked = link.background

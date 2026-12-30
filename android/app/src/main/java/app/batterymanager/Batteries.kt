@@ -4,6 +4,8 @@ import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
 
+val SIZES = listOf("AA", "AAA", "C", "D", "9V")
+
 /** One battery in the list, as the computer shows it. */
 class Battery(val json: JSONObject) {
     val id: String = json.getString("id")
@@ -22,7 +24,20 @@ class Battery(val json: JSONObject) {
     /** "slot 1, charging": only true while the computer is there. */
     val inside = json.text("in")
     val ink = json.text("ink")
-    private val rated = json.optInt("rated")
+    val rated = json.optInt("rated")
+    /** Its type: the computer doesn't tell the id, but two types with the same words are the same for a person. */
+    val kind = "$name, $size, $rated mAh"
+    /** Null: this charger can't measure it. The computer has decided on the color. */
+    val state = when {
+        health.isEmpty() -> Health.UNKNOWN
+        !health.endsWith("%") -> null
+        else -> Health.entries.find { it.ink == color }
+    }
+    /** What it holds, in percent of the label: finer than `health`, to compare, but never another number. */
+    val part = health.removeSuffix("%").trim().toIntOrNull()?.let { whole ->
+        val mah = holds.substringBefore(' ').toDoubleOrNull()
+        if (mah == null || rated <= 0) whole.toDouble() else (mah * 100 / rated).coerceIn(whole.toDouble(), whole + .99)
+    }
     private val all = listOf(name, size, tech, place, note).joinToString(" ").lowercase()
 
     /** The same as in the window: every word must fit, and a number is the beginning of the battery's number, or its label. */
@@ -31,16 +46,23 @@ class Battery(val json: JSONObject) {
     }
 }
 
-/** Which ones to show; null or empty: all. The same as in the window. */
-data class Filter(val sizes: Set<String> = emptySet(), val inside: Boolean = false, val vendor: String? = null, val tech: String? = null, val place: String? = null) {
+/** Which ones to show; null or empty: all. The same as in the window. `active`: without the retired ones; with a health they are never there. */
+data class Filter(
+    val sizes: Set<String> = emptySet(), val inside: Boolean = false, val vendor: String? = null, val tech: String? = null, val place: String? = null,
+    val health: Health? = null, val kind: String? = null, val active: Boolean = false,
+) {
     val on get() = this != Filter()
     fun fits(b: Battery) = (sizes.isEmpty() || b.size in sizes) && (!inside || b.inside.isNotEmpty()) &&
-        (vendor == null || b.vendor == vendor) && (tech == null || b.tech == tech) && (place == null || b.place == place)
+        (vendor == null || b.vendor == vendor) && (tech == null || b.tech == tech) && (place == null || b.place == place) &&
+        (health == null || !b.retired && b.state == health) && (kind == null || b.kind == kind) && (!active || !b.retired)
 
     fun size(s: String) = copy(sizes = if (s in sizes) sizes - s else sizes + s)
 
     /** Without what isn't there any more: nobody could switch it off. */
-    fun among(c: Choices) = Filter(sizes intersect c.sizes.toSet(), inside && c.inside, vendor?.takeIf { it in c.vendors }, tech?.takeIf { it in c.techs }, place?.takeIf { it in c.places })
+    fun among(c: Choices) = Filter(
+        sizes intersect c.sizes.toSet(), inside && c.inside, vendor?.takeIf { it in c.vendors }, tech?.takeIf { it in c.techs }, place?.takeIf { it in c.places },
+        health?.takeIf { it in c.healths }, kind?.takeIf { it in c.kinds }, active && c.retired,
+    )
 }
 
 /** What there is to choose from. `now`: the computer is there, so it is known what is in the charger. */
@@ -51,8 +73,9 @@ class Choices(all: List<Battery>, now: Boolean) {
     val vendors = some(all) { it.vendor }
     val techs = some(all) { it.tech }
     val places = some(all) { it.place }
-
-    private companion object { val SIZES = listOf("AA", "AAA", "C", "D", "9V") }
+    val healths = Health.entries.filter { h -> all.any { !it.retired && it.state == h } }
+    val kinds = all.map { it.kind }.toSet()
+    val retired = all.any { it.retired }
 }
 
 /** The last list of batteries. It stays on the phone for when no computer is there. Which computer it is from is kept as its id. */
