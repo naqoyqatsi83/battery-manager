@@ -24,6 +24,8 @@ What is new for the people who use it. The files are on the
 
 ### Changed
 
+- **Phone, Settings:** a page of its own for the messages and the paired computers. The first page has more room for the charger.
+  What was chosen before stays (#57)
 - **Batteries and History:** only the list scrolls. The search, the filters and the titles of the columns stay where they are
 - **Linux, updates:** an update closes the window and starts the recorder again, like on Windows. Before, the old program ran on
   until the next login or until the window was closed. A form that is only half filled in is lost, so save it before (#49)
