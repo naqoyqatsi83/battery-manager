@@ -3,6 +3,7 @@
 //! `--at-login [off]` lets it start with every login, `--driver` gets the driver for the charger's cable on Windows.
 mod demo;
 mod draw;
+mod fleet;
 mod forms;
 mod outlook;
 mod pages;
@@ -24,6 +25,7 @@ use std::sync::Arc;
 pub enum Page {
     Charger,
     Batteries,
+    Fleet,
     History,
     Settings,
 }
@@ -253,6 +255,7 @@ impl App {
                                 (_, Some(id)) => self.one_battery(ui, &id),
                                 (Page::Charger, _) => self.charger(ui),
                                 (Page::Batteries, _) => self.batteries(ui),
+                                (Page::Fleet, _) => self.fleet(ui),
                                 (Page::History, _) => self.history(ui),
                                 (Page::Settings, _) => self.settings(ui),
                             }

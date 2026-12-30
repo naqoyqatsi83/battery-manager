@@ -5,6 +5,13 @@ What is new for the people who use it. The files are on the
 
 ## Not released yet
 
+### New
+
+- **Fleet, a page about all batteries together:** how many there are and how good they are, cakes of the sizes and the vendors,
+  the types from the best to the worst, and a small tile for every single battery. A click opens the list with exactly these
+  batteries. Retired ones don't count (#53)
+- **Batteries, more filters:** by health, also those that aren't measured yet, and without the retired ones (#51)
+
 ### Changed
 
 - **Linux, updates:** an update closes the window and starts the recorder again, like on Windows. Before, the old program ran on

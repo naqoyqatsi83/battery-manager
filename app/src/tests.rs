@@ -510,6 +510,92 @@ fn filters_and_what_is_in_the_charger() {
     assert!(w.sees("label 2600 mAh") && w.sees("held 1756 mAh, "));
 }
 
+/// More batteries than in the demo: 60 of 8 types, some good, some not, some not measured. They stay until the store changes.
+fn many(w: &mut Window) {
+    let d = &mut w.app().data;
+    let one = d.batteries[0].clone();
+    let types = [
+        ("Acme", "Ready", "AA", 2000, 0.93),
+        ("Voltina", "Power", "AA", 2600, 0.66),
+        ("Acme", "Ready", "AAA", 800, 0.88),
+        ("Voltina", "Block", "9V", 200, 0.0),
+        ("Ampere", "Long Life", "AAA", 950, 0.77),
+        ("Kilo", "Everyday", "AA", 2100, 0.84),
+        ("Ohm & Sons", "Rechargeable with a long name", "D", 8000, 0.58),
+        ("Zed", "Eco", "C", 4000, 0.71),
+    ];
+    (d.batteries, d.capacities) = Default::default();
+    for no in 1..=60i64 {
+        let (vendor, name, size, rated, part) = types[(no % 11 % 8) as usize];
+        let id = format!("{vendor} {name} {size}");
+        let model = Model { id, vendor: vendor.into(), name: name.into(), size: size.into(), tech: "NiMH".into(), rated };
+        let b = Battery { id: format!("b{no}"), no, model, retired: no == 60, place: String::new(), note: String::new(), ..one.clone() };
+        if part > 0.0 && no % 4 != 0 {
+            d.capacities.insert(b.id.clone(), rated as f64 * (part + ((no * 5) % 13 - 6) as f64 * 0.015));
+        }
+        d.batteries.push(b);
+    }
+    d.by_id = d.batteries.iter().enumerate().map(|(i, b)| (b.id.clone(), i)).collect();
+}
+
+#[test]
+fn the_whole_fleet() {
+    for (name, size, theme) in [("fleet", [1100.0, 1500.0], egui::Theme::Dark), ("fleet-light", [800.0, 1700.0], egui::Theme::Light)] {
+        let mut w = Window::demo(name, size, theme);
+        w.click("Fleet");
+        assert!(w.sees("Types, the best first") && w.sees("4 of 12 are measured") && w.sees("nothing measured yet"));
+        w.shot("demo");
+        many(&mut w);
+        w.steps();
+        assert!(w.sees("and 1 retired") && w.sees("Vendors: others"));
+        w.shot("many");
+    }
+}
+
+#[test]
+fn from_the_fleet_to_the_list() {
+    let mut w = Window::demo("fleet-list", [1100.0, 1300.0], egui::Theme::Dark);
+    let listed = |w: &Window| {
+        let is = |n: &i64| w.h.query_all_by_label(&format!("Choose {n}")).next().is_some();
+        (1..=12).filter(is).collect::<Vec<i64>>()
+    };
+    // a retired one is counted nowhere, and never in the lists that open
+    let mut b = w.app().data.batteries.iter().find(|b| b.no == 4).expect("in the demo").clone();
+    b.retired = true;
+    w.app().act(|s| s.save_battery(&b));
+    // what was looked for before doesn't hide anything
+    w.app().find = "torch".into();
+    for (what, numbers) in [
+        ("Show: Batteries", vec![1, 2, 3, 5, 6, 7, 8, 9, 10, 11, 12]),
+        ("Show: To measure", vec![3, 7, 8, 9, 10, 11, 12]),
+        ("Sizes: AA", vec![1, 2, 3, 5, 6, 7]),
+        ("Vendors: Voltina", vec![5, 6, 7, 12]),
+        ("Type: Acme Ready AA 2000", vec![1, 2, 3]),
+    ] {
+        w.click("Fleet");
+        w.click(what);
+        assert!(w.app().page == Page::Batteries && w.sees(&format!("{} of 12", numbers.len())), "{what}");
+        assert_eq!(listed(&w), numbers, "{what}");
+        w.shot(what.split(' ').next_back().expect("a word"));
+    }
+    // back to the page, and from a tile to its battery
+    w.press(egui::PointerButton::Extra1);
+    assert!(w.app().page == Page::Fleet);
+    w.click("Battery 6");
+    let id = w.app().battery.clone();
+    assert_eq!(w.app().data.battery(id.as_deref()).map(|b| b.no), Some(6));
+    w.click("Batteries");
+    w.click("Show all");
+    assert_eq!(listed(&w).len(), 12);
+    // a filter that has nothing to do any more goes away
+    w.click("Without retired");
+    assert_eq!(listed(&w).len(), 11);
+    b.retired = false;
+    w.app().act(|s| s.save_battery(&b));
+    w.steps();
+    assert!(listed(&w).len() == 12 && !w.sees("Show all"));
+}
+
 #[test]
 fn wider_columns() {
     let mut w = Window::demo("widths", [1100.0, 780.0], egui::Theme::Dark);
@@ -722,4 +808,8 @@ fn pictures_for_the_readme() {
     w.app().battery = battery;
     w.steps();
     save(&mut w, "battery");
+    w.h.set_size(egui::vec2(1100.0, 1290.0));
+    w.click("Fleet");
+    many(&mut w);
+    save(&mut w, "fleet");
 }
