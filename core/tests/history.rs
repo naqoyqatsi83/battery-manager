@@ -8,7 +8,8 @@ struct Charger {
 }
 
 fn charging(slot: &'static str) -> Values {
-    (slot, true, "Charge", "Charging", 0, 1.3, 0.5, 0.0, 0.0)
+    let (v, a) = if slot >= "A" { (9.1, 0.0225) } else { (1.3, 0.5) };
+    (slot, true, "Charge", "Charging", 0, v, a, 0.0, 0.0)
 }
 
 impl Charger {

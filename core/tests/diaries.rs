@@ -57,6 +57,88 @@ fn charge(s: &mut Store, t: f64) -> String {
     id
 }
 
+/// A 9 V block in slot A, and a round battery next to it.
+fn block(s: &mut Store, t: f64) -> [String; 2] {
+    let one = |i: u16, mode, a, c, d| {
+        let round = ("1", true, "Cycle", "Charging", i, 1.35, 0.5, f64::from(i) * 8.0, 0.0);
+        vec![("A", mode != "Ready", "Cycle", mode, i, 9.2, a, c, d), round]
+    };
+    for i in 0..10u16 {
+        say(s, t + f64::from(i) * 60.0, &one(i, "Charging", 0.0225, f64::from(i) * 0.375, 0.0));
+    }
+    say(s, t + 600.0, &one(10, "Discharging", 0.02, 3.5, 150.0));
+    say(s, t + 660.0, &one(11, "Charging", 0.0225, 0.5, 190.0));
+    say(s, t + 720.0, &one(12, "Ready", 0.0, 210.0, 190.0));
+    let id = ["A", "1"].map(|x| s.open_sessions()[x].id.clone());
+    say(s, t + 800.0, &[]);
+    id
+}
+
+fn close(a: f64, b: f64) -> bool {
+    (a - b).abs() < 1e-6
+}
+
+fn block_is_right(s: &Store, [nine, round]: &[String; 2]) {
+    let all = s.sessions(None).unwrap();
+    let one = |id: &String| all.iter().find(|x| x.id == *id).unwrap();
+    assert!(close(one(nine).charged, 210.0) && close(one(nine).discharged, 190.0) && close(one(nine).capacity.unwrap(), 190.0), "{all:?}");
+    let x = s.samples(nine).unwrap();
+    assert!(close(x[0].a, 0.0225) && close(x[4].charged, 1.5) && close(x.last().unwrap().discharged, 190.0) && close(x[0].v, 9.2), "{x:?}");
+    // nothing happens to the others
+    assert!(close(one(round).charged, 96.0) && close(s.samples(round).unwrap()[3].a, 0.5));
+}
+
+#[test]
+fn blocks_recorded_ten_times_too_high() {
+    let f = Folder::new("block");
+    let file = f.0.join("history.db");
+    let mut a = Store::open(&file).unwrap();
+    let ids = block(&mut a, 1000.0);
+    block_is_right(&a, &ids);
+    exchange(&mut a, &f.0).unwrap();
+    let diary = f.diary(&a, 1);
+    drop(a);
+    // as version 0.7.0 has stored it
+    let db = rusqlite::Connection::open(&file).unwrap();
+    db.execute("UPDATE session SET charged=charged*10, discharged=discharged*10, capacity=capacity*10 WHERE slot='A'", []).unwrap();
+    db.execute("UPDATE sample SET a=a*10, charged=charged*10, discharged=discharged*10 WHERE session=?", [&ids[0]]).unwrap();
+    drop(db);
+    // corrected once, and not again
+    for _ in 0..3 {
+        block_is_right(&Store::open(&file).unwrap(), &ids);
+    }
+    // what a new version has written arrives as it is
+    let mut b = new();
+    exchange(&mut b, &f.0).unwrap();
+    block_is_right(&b, &ids);
+    // and what an old one has written gets right on the way
+    let old: Vec<String> = fs::read_to_string(&diary)
+        .unwrap()
+        .lines()
+        .map(|l| {
+            let mut e: serde_json::Value = serde_json::from_str(l).unwrap();
+            let ten = |x: &mut serde_json::Value| {
+                if let Some(n) = x.as_f64() {
+                    *x = (n * 10.0).into();
+                }
+            };
+            if e.as_object_mut().unwrap().remove("block").is_some() {
+                for r in e["samples"].as_array_mut().into_iter().flatten() {
+                    [2, 3, 4].into_iter().for_each(|i| ten(&mut r[i]));
+                }
+                if e["session"].is_object() {
+                    ["charged", "discharged", "capacity"].into_iter().for_each(|k| ten(&mut e["session"][k]));
+                }
+            }
+            e.to_string() + "\n"
+        })
+        .collect();
+    fs::write(&diary, old.concat()).unwrap();
+    let mut c = new();
+    exchange(&mut c, &f.0).unwrap();
+    block_is_right(&c, &ids);
+}
+
 /// Two rounds, one computer after the other.
 fn both(a: &mut Store, b: &mut Store, f: &Path) {
     for _ in 0..2 {

@@ -8,6 +8,16 @@ pub const SIZE: usize = 127;
 const MAGIC: &[u8] = b"CM2016 ";
 /// A and B are for 9 V blocks.
 pub const SLOTS: [&str; 6] = ["1", "2", "3", "4", "A", "B"];
+
+/// Is this a slot for 9 V blocks? There the charger counts current and amounts ten times finer. Seen on 2026-12-30: 225 while a
+/// block was charged, and the manual says 22.5 mA.
+pub fn block(slot: &str) -> bool {
+    slot >= "A"
+}
+
+fn finer(slot: &str) -> f64 {
+    if block(slot) { 10.0 } else { 1.0 }
+}
 const PROGRAMS: [&str; 11] =
     ["Idle", "Charge", "Discharge", "Check", "Cycle", "Alive", "Setting up", "Trickle", "Waiting", "Error", "Ready"];
 /// What a person can pick; the other programs are states.
@@ -87,9 +97,9 @@ pub fn parse(p: &[u8]) -> Option<State> {
                 symbol: (2..=7).contains(&d[3]).then(|| f64::from(d[3] - 2) / 5.0),
                 minutes: short(4).into(),
                 volts: f64::from(millivolts) / 1000.0,
-                amps: f64::from(milliamps.unsigned_abs()) / 1000.0,
-                charged: f64::from(charged) / 100.0,
-                discharged: f64::from(discharged) / 100.0,
+                amps: f64::from(milliamps.unsigned_abs()) / 1000.0 / finer(name),
+                charged: f64::from(charged) / 100.0 / finer(name),
+                discharged: f64::from(discharged) / 100.0 / finer(name),
             })
         })
         .collect::<Option<Vec<_>>>()?;
@@ -171,9 +181,9 @@ pub mod pretend {
                 d[2] = MODES.iter().position(|x| *x == s.3).expect("a mode") as u8;
                 d[4..6].copy_from_slice(&s.4.to_le_bytes());
                 d[6..8].copy_from_slice(&((s.5 * 1000.0).round() as u16).to_le_bytes());
-                d[8..10].copy_from_slice(&((s.6 * 1000.0).round() as i16).to_le_bytes());
-                d[10..14].copy_from_slice(&((s.7 * 100.0).round() as i32).to_le_bytes());
-                d[14..18].copy_from_slice(&((s.8 * 100.0).round() as i32).to_le_bytes());
+                d[8..10].copy_from_slice(&((s.6 * 1000.0 * finer(name)).round() as i16).to_le_bytes());
+                d[10..14].copy_from_slice(&((s.7 * 100.0 * finer(name)).round() as i32).to_le_bytes());
+                d[14..18].copy_from_slice(&((s.8 * 100.0 * finer(name)).round() as i32).to_le_bytes());
             }
             p.extend(d);
         }
@@ -192,6 +202,20 @@ mod tests {
         let one = &s.slots[0];
         assert_eq!((one.occupied, one.program, one.volts, one.amps, one.charged), (true, "Charge", 1.293, 0.514, 8.58));
         assert!(!s.slots[1].occupied);
+    }
+
+    #[test]
+    fn a_block_has_a_finer_scale() {
+        // the numbers of a real one after nine minutes; the same in slot 1 would be ten times as much
+        let mut p =
+            packet(&[("A", true, "Cycle", "Charging", 9, 9.289, 0.0, 0.0, 0.0), ("1", true, "Cycle", "Charging", 9, 1.4, 0.0, 0.0, 0.0)]);
+        for at in [17, 17 + 4 * 18] {
+            p[at + 8..at + 10].copy_from_slice(&225i16.to_le_bytes());
+            p[at + 10..at + 14].copy_from_slice(&3276i32.to_le_bytes());
+        }
+        let s = parse(&p).unwrap();
+        assert_eq!((s.slots[4].volts, s.slots[4].amps, s.slots[4].charged), (9.289, 0.0225, 3.276));
+        assert_eq!((s.slots[0].amps, s.slots[0].charged), (0.225, 32.76));
     }
 
     #[test]

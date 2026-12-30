@@ -3,7 +3,7 @@
 //! Everything people can change (types, batteries, which battery a session belongs to) is kept as single facts, each with
 //! the time and the computer of its last change. Two computers that exchange their events in any order end up with the same
 //! facts: the later change wins, separately for every field.
-use crate::charger::{CHOSEN, Slot, State};
+use crate::charger::{CHOSEN, Slot, State, block};
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
@@ -243,8 +243,26 @@ impl Store {
             compared: HashMap::new(),
             empty: None,
         };
+        if !s.coarse()?.is_empty() {
+            s.together(|s| s.correct_blocks())?;
+        }
         s.reload()?;
         Ok(s)
+    }
+
+    /// Charges of 9 V blocks that were recorded by a version up to 0.7.0: it took their current and amounts for ten times as
+    /// much. The charger gives a block at most 32 mA, so they can't be mistaken for right ones.
+    fn coarse(&self) -> Result<Vec<String>> {
+        let sql = "SELECT id FROM session s WHERE slot>='A' AND EXISTS (SELECT 1 FROM sample WHERE session=s.id AND a>0.1)";
+        self.query(sql, [], |r| r.get(0))
+    }
+
+    fn correct_blocks(&mut self) -> Result<()> {
+        for id in self.coarse()? {
+            self.db.execute("UPDATE session SET charged=charged/10, discharged=discharged/10, capacity=capacity/10 WHERE id=?", [&id])?;
+            self.db.execute("UPDATE sample SET a=a/10, charged=charged/10, discharged=discharged/10 WHERE session=?", [&id])?;
+        }
+        Ok(())
     }
 
     /// For a program that only watches while another one records.
@@ -398,6 +416,8 @@ impl Store {
             else {
                 return Ok(false);
             };
+            // see `coarse`: newer versions say that they know it
+            let part = if block(slot) && e["block"] != true { 0.1 } else { 1.0 };
             self.db.execute(
                 "INSERT INTO session VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,NULL) ON CONFLICT DO UPDATE SET seen=?5, ended=?6,
                  program=?8, mode=?9, minutes=?10, charged=?11, discharged=?12, capacity=?13, error=?14
@@ -413,21 +433,26 @@ impl Store {
                     text("program"),
                     mode,
                     x.get("minutes").and_then(Value::as_i64).unwrap_or(0),
-                    charged,
-                    discharged,
-                    number("capacity"),
+                    charged * part,
+                    discharged * part,
+                    number("capacity").map(|c| c * part),
                     x.get("error").and_then(Value::as_bool).unwrap_or(false)
                 ],
             )?;
             return Ok(true);
         }
         if let (Some(rows), Some(from)) = (e["samples"].as_array(), e["from"].as_f64()) {
+            // the slot isn't told here, but no round battery has more than 2 V
+            let part = if e["block"] != true && rows.iter().any(|r| r[1].as_f64().is_some_and(|v| v > 4.0)) { 0.1 } else { 1.0 };
             for r in rows {
                 let n = |i: usize| r[i].as_f64();
                 let (Some(dt), Some(v), Some(a), Some(c), Some(d), Some(mode)) = (n(0), n(1), n(2), n(3), n(4), r[5].as_str()) else {
                     return Ok(false);
                 };
-                self.db.execute("INSERT OR IGNORE INTO sample VALUES(?,?,?,?,?,?,?)", params![id, from + dt, v, a, c, d, mode])?;
+                self.db.execute(
+                    "INSERT OR IGNORE INTO sample VALUES(?,?,?,?,?,?,?)",
+                    params![id, from + dt, v, a * part, c * part, d * part, mode],
+                )?;
                 self.heat(id, from + dt, r[6].as_i64())?;
             }
             return Ok(true);
@@ -464,11 +489,19 @@ impl Store {
             }
         }
         if !rows.is_empty() {
-            self.note(&json!({"v": VERSION, "id": id, "from": s.started, "samples": rows}))?;
+            let mut event = json!({"v": VERSION, "id": id, "from": s.started, "samples": rows});
+            if block(&s.slot) {
+                event["block"] = true.into();
+            }
+            self.note(&event)?;
         }
-        self.note(&json!({"v": VERSION, "id": id, "session": {"slot": s.slot, "started": s.started, "seen": s.seen, "ended": s.ended,
+        let mut event = json!({"v": VERSION, "id": id, "session": {"slot": s.slot, "started": s.started, "seen": s.seen, "ended": s.ended,
             "chemistry": s.chemistry, "program": s.program, "mode": s.mode, "minutes": s.minutes, "charged": s.charged,
-            "discharged": s.discharged, "capacity": s.capacity, "error": s.error}}))?;
+            "discharged": s.discharged, "capacity": s.capacity, "error": s.error}});
+        if block(&s.slot) {
+            event["block"] = true.into();
+        }
+        self.note(&event)?;
         self.db.execute("UPDATE session SET told=? WHERE id=?", params![s.seen, id])?;
         Ok(())
     }
@@ -1281,6 +1314,8 @@ impl Store {
                 if let Some(no) = r.get::<_, Option<i64>>("battery")? {
                     put(s, "session", &id, json!({"battery": battery_id(no)}))?;
                 }
+                // it had the same mistake with 9 V blocks
+                s.correct_blocks()?;
                 s.tell(&id)?;
                 count += 1;
             }

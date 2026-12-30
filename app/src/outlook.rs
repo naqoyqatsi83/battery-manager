@@ -247,7 +247,7 @@ pub fn for_phone(ago: Option<f64>, state: Option<&State>, open: &BTreeMap<String
             "mah": (if s.mode == "Discharging" { s.discharged } else { s.charged }).round(),
             "time": draw::duration(s.minutes),
             "volts": live.map(|l| format!("{:.2}", l.volts)),
-            "amps": live.map(|l| format!("{:.2}", l.amps)),
+            "amps": live.map(|l| format!("{:.*}", draw::digits(battery_core::charger::block(&s.slot)), l.amps)),
             "fast": b.zip(live).is_some_and(|(b, l)| hurried(b, l)),
             "warn": warn.as_ref().map(|w| &w.text),
             "danger": warn.is_some_and(|w| w.dangerous) || s.mode == "Error",

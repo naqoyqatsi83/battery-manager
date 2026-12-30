@@ -211,6 +211,15 @@ struct Lines {
     skip: usize,
 }
 
+/// Of a current in A. A 9 V block gets only some hundredths.
+pub fn digits(block: bool) -> usize {
+    if block { 3 } else { 2 }
+}
+
+pub fn amps(a: f64, block: bool) -> String {
+    format!("{a:.*} A", digits(block))
+}
+
 /// With fewer recorded points in view than this there is room for all of them.
 const CLOSE: usize = 200;
 /// Nobody needs to see less than half a minute, in hours.
@@ -355,7 +364,7 @@ impl Curves {
         let start = if skip > 0 { vec![(&*start, BLUE)] } else { vec![] };
         let plots: [One; 3] = [
             ("Voltage", "V", 3, start, vec![("", &l.volts[part.clone()], &blue)]),
-            ("Current", "A", 2, flows, vec![("", &l.amps[part.clone()], &flow)]),
+            ("Current", "A", digits(l.amps.iter().all(|p| p[1] < 0.1)), flows, vec![("", &l.amps[part.clone()], &flow)]),
             (
                 "Capacity",
                 "mAh",

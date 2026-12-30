@@ -163,6 +163,9 @@ class CurvePage(context: Context, private val ask: (String, Curve.View?, Boolean
         private val y0 get() = 26 * dp
         private val y1 get() = height - 20 * dp
 
+        /** A 9 V block gets only some hundredths of an A. */
+        private fun digits(l: Line) = if (unit == "A" && l.values.all { it < .1f }) 3 else digits
+
         private fun shown(c: Curve) = view ?: Curve.View(0f, maxOf(c.end, 1f))
         private fun second(x: Float): Float? = data()?.let { c -> shown(c).let { (it.from + (x - x0) / (x1 - x0) * (it.to - it.from)).coerceIn(0f, c.end) } }
 
@@ -235,7 +238,7 @@ class CurvePage(context: Context, private val ask: (String, Curve.View?, Boolean
             fun word(text: String, color: Int) { mark.color = color; mark.textSize = 14 * scale; canvas.drawText(text, x, 15 * dp, mark); x += mark.measureText(text) + 10 * dp }
             val skip = if (fromZero) 0 else c.skip
             some.forEachIndexed { n, l ->
-                if (i != null) word("${"%.${digits}f".format(l.values[i])} ${l.name}".trim(), l.color(i))
+                if (i != null) word("${"%.${digits(l)}f".format(l.values[i])} ${l.name}".trim(), l.color(i))
                 else if (l.name.isNotEmpty()) word(l.name, l.color(n))
             }
             if (i == null && skip > 0) word("from %.2f V at the start".format(c.volts.take(skip).min()), blue)
@@ -282,7 +285,7 @@ class CurvePage(context: Context, private val ask: (String, Curve.View?, Boolean
             if (seen.isEmpty()) return
             val high = seen.maxBy { l.values[it] }
             val low = seen.minBy { l.values[it] }
-            val texts = listOf(high to true, low to false).map { (i, up) -> Triple(i, up, "%.${digits}f".format(l.values[i])) }
+            val texts = listOf(high to true, low to false).map { (i, up) -> Triple(i, up, "%.${digits(l)}f".format(l.values[i])) }
                 .distinctBy { it.third }.filter { (_, _, t) -> t.any { it in '1'..'9' } }
             for ((i, up, t) in texts) tags.draw(canvas, area, px(i), py(l.values[i]), t, l.color(i), up)
         }
