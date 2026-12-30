@@ -2,7 +2,7 @@
 use crate::draw::{self, BLUE, GREEN, ORANGE, RED, bar, card, dim, duration, health, strong_button};
 use crate::forms::Form;
 use crate::outlook::{before, hint, hurried, look, outlook};
-use crate::{App, Page};
+use crate::{App, Data, Page, due};
 use battery_core::charger::{SLOTS, Slot, State, settings};
 use battery_core::pair::Version;
 use battery_core::port::Cable;
@@ -374,7 +374,16 @@ impl App {
                                     |text: String| ui.add(egui::Label::new(RichText::new(text).small().color(dim(ui))).truncate());
                                 line(label(b));
                                 line(format!("label {} mAh", b.model.rated));
-                                if let Some(t) = before(cur, &self.data.past, self.data.dates) {
+                                let now = crate::work::now();
+                                let measures = matches!(cur.program.as_deref(), Some("Cycle" | "Alive"));
+                                // in the place of the old measurement: that is why, and nothing moves
+                                if !measures && self.data.due.now(b, now) {
+                                    let age = self.data.due.age(b, now).unwrap_or_default();
+                                    ui.add(egui::Label::new(RichText::new("CYCLE is due").small().strong().color(ORANGE)).truncate())
+                                        .on_hover_text(format!(
+                                            "It was measured {age} ago. CYCLE instead of a charge tells what it holds now."
+                                        ));
+                                } else if let Some(t) = before(cur, &self.data.past, self.data.dates) {
                                     line(t);
                                 }
                             }
@@ -620,13 +629,8 @@ impl App {
         });
         let places = self.in_chargers();
         self.filters(ui, &places);
-        let mut seen: Vec<Battery> = self
-            .data
-            .batteries
-            .iter()
-            .filter(|b| hit(b, &self.find) && self.filter.fits(b, &places, &self.data.capacities))
-            .cloned()
-            .collect();
+        let mut seen: Vec<Battery> =
+            self.data.batteries.iter().filter(|b| hit(b, &self.find) && self.filter.fits(b, &places, &self.data)).cloned().collect();
         if seen.is_empty() {
             let text = if self.data.batteries.is_empty() {
                 "No batteries yet. Add some, or put one into the charger and tell which one it is."
@@ -645,18 +649,21 @@ impl App {
             }
         }
         let order = self.order.get("batteries").copied();
+        let (now, again) = (crate::work::now(), self.data.due.on());
         sort(&mut seen, order, |b, column| {
             let (n, last) = charges.get(&*b.id).copied().unwrap_or_default();
-            match column {
+            // without the next CYCLE that column isn't there
+            match if again || column < 5 { column } else { column + 1 } {
                 0 => By::number(b.no as f64),
                 1 => By::text(&label(b)),
                 2 => By::number(SIZES.iter().position(|s| *s == b.model.size).unwrap_or(SIZES.len()) as f64),
                 3 => places.get(&b.id).map(|p| By::Number(p.order)),
                 4 if b.model.tech == "Li-ion" => None,
                 4 => By::number(self.data.capacities.get(&b.id)? / b.model.rated as f64),
-                5 => By::number(n as f64),
-                6 => By::more_than_0(last),
-                7 => By::text(used_in(b)),
+                5 => By::number(self.data.due.left(b, now)? as f64),
+                6 => By::number(n as f64),
+                7 => By::more_than_0(last),
+                8 => By::text(used_in(b)),
                 _ => By::text(&b.note),
             }
         });
@@ -672,17 +679,21 @@ impl App {
         let note = |b: &Battery| b.note.split_whitespace().collect::<Vec<_>>().join(" ");
         card(ui).inner_margin(egui::Margin::symmetric(12, 8)).show(ui, |ui| {
             let inside = longest(ui, seen.iter().filter_map(|b| Some(places.get(&b.id)?.text.clone()))).max(100.0);
-            let columns = [
+            let mut columns = vec![
                 Col::fixed("No.", 76.0),
                 Col::text("Battery", 100.0, longest(ui, seen.iter().map(label))),
                 Col::fixed("Size", 45.0),
                 Col::fixed("In the charger", inside),
                 Col::fixed("Health", 190.0),
-                Col::fixed("Charges", 75.0),
+                Col::fixed("Next CYCLE", 92.0),
+                Col::fixed("Charges", 64.0),
                 Col::fixed("Last time", self.data.dates.width()),
                 Col::text("Used in", 70.0, longest(ui, seen.iter().map(|b| used_in(b).to_string()))),
-                Col::fixed("Note", 110.0),
+                Col::fixed("Note", 60.0),
             ];
+            if !again {
+                columns.remove(5);
+            }
             // the texts have colors of their own: a ticked row is only a little blue
             let ink = ui.visuals().text_color();
             let selection = &mut ui.visuals_mut().selection;
@@ -719,6 +730,16 @@ impl App {
                     }
                 });
                 row.col(|ui| self.health(ui, b));
+                if again {
+                    row.col(|ui| {
+                        let Some(left) = self.data.due.left(b, now) else { return };
+                        let color = if left > 0 { dim(ui) } else { ORANGE };
+                        let r = ui.label(RichText::new(due::words(left)).color(color));
+                        if left <= 0 {
+                            r.on_hover_text(format!("Due: it was measured {} ago.", self.data.due.age(b, now).unwrap_or_default()));
+                        }
+                    });
+                }
                 row.col(|ui| drop(ui.label(faded(ui, count(b, n)))));
                 row.col(|ui| {
                     drop(ui.label(RichText::new(if last > 0.0 { self.data.dates.when(last) } else { "never".into() }).color(dim(ui))))
@@ -840,7 +861,7 @@ impl App {
         f.sizes.retain(|s| sizes.contains(&&**s));
         let lists =
             [("all vendors", some(|b| &b.model.vendor)), ("all types", some(|b| &b.model.tech)), ("used anywhere", some(|b| &b.place))];
-        let capacities = &self.data.capacities;
+        let (capacities, now) = (&self.data.capacities, crate::work::now());
         let healths: Vec<Health> =
             Health::ALL.into_iter().filter(|h| all.iter().any(|b| !b.retired && Health::of(b, capacities) == Some(*h))).collect();
         // measured or deleted in the meantime
@@ -851,6 +872,8 @@ impl App {
         }
         f.others.retain(|v| all.iter().any(|b| b.model.vendor.trim() == v));
         f.active &= all.iter().any(|b| b.retired);
+        let measure = all.iter().any(|b| to_measure(b, &self.data, now));
+        f.due &= measure;
         ui.horizontal_wrapped(|ui| {
             // only from the page Fleet: here the search does the same
             if let Some(m) = kind
@@ -877,6 +900,9 @@ impl App {
             }
             if all.iter().any(|b| b.retired) && ui.add(chip(f.active, "Without retired")).clicked() {
                 f.active = !f.active;
+            }
+            if measure && ui.add(chip(f.due, "To measure")).on_hover_text("Never measured, or so long ago that it is due again").clicked() {
+                f.due = !f.due;
             }
             if healths.len() > 1 || f.health.is_some() {
                 let text = match f.health {
@@ -915,7 +941,7 @@ impl App {
                 f.others.clear();
             }
             if f.on() {
-                let n = all.iter().filter(|b| f.fits(b, places, capacities)).count();
+                let n = all.iter().filter(|b| f.fits(b, places, &self.data)).count();
                 ui.label(RichText::new(format!("{n} of {}", all.len())).color(BLUE));
                 if ui.button("Show all").clicked() {
                     f = Filter::default();
@@ -1012,6 +1038,14 @@ impl App {
                     if b.model.size != "9V" && b.model.tech != "Li-ion" {
                         row("For CYCLE", &format!("ADJ-CHA {}, ADJ-DIS {}", ma(charge), ma(discharge)));
                     }
+                    row(
+                        "Next CYCLE",
+                        &self
+                            .data
+                            .due
+                            .left(&b, crate::work::now())
+                            .map_or(String::new(), |d| if d > 0 { due::words(d) } else { format!("due, {}", due::words(d)) }),
+                    );
                     row("Bought", &b.bought);
                     row("Note", &b.note);
                 });
@@ -1272,6 +1306,26 @@ impl App {
         });
         card(ui).show(ui, |ui| {
             ui.set_width(ui.available_width());
+            ui.label(RichText::new("Measure again").size(18.0).strong());
+            ui.label(
+                RichText::new("Batteries get weaker. After this time this program tells when a new CYCLE is due. Only for this computer.")
+                    .color(dim(ui)),
+            );
+            let old = due::choice(self.shared.store().setting("again").ok().flatten().as_deref());
+            let mut new = old;
+            egui::ComboBox::from_id_salt("again").width(230.0).selected_text(due::CHOICES[old].1).show_ui(ui, |ui| {
+                for (i, c) in due::CHOICES.iter().enumerate() {
+                    ui.selectable_value(&mut new, i, c.1);
+                }
+            });
+            if new != old {
+                self.act(|s| s.set("again", due::CHOICES[new].0));
+                // the list can have a column more or less now
+                self.order.remove("batteries");
+            }
+        });
+        card(ui).show(ui, |ui| {
+            ui.set_width(ui.available_width());
             ui.label(RichText::new("Date and time").size(18.0).strong());
             ui.label(RichText::new("How they are written in the lists. Only for this computer.").color(dim(ui)));
             let now = crate::work::now();
@@ -1330,6 +1384,11 @@ fn note(ui: &mut Ui, color: Color32, text: &str, buttons: impl FnOnce(&mut Ui)) 
             buttons(ui);
         });
     });
+}
+
+/// Never measured, or due again.
+fn to_measure(b: &Battery, data: &Data, now: f64) -> bool {
+    !b.retired && (Health::of(b, &data.capacities) == Some(Health::Unknown) || data.due.now(b, now))
 }
 
 fn used_in(b: &Battery) -> &str {
@@ -1444,6 +1503,8 @@ pub struct Filter {
     /// Without the retired ones. With a health they are never there: nobody has to measure them.
     active: bool,
     health: Option<Health>,
+    /// Those that are to be measured, for the first time or again.
+    due: bool,
     /// Id of the type.
     model: Option<String>,
 }
@@ -1465,6 +1526,9 @@ impl Filter {
     pub fn model(id: &str) -> Filter {
         Filter { model: Some(id.into()), ..Filter::active() }
     }
+    pub fn due() -> Filter {
+        Filter { due: true, ..Filter::active() }
+    }
     pub fn health(h: Health) -> Filter {
         Filter { health: Some(h), ..Filter::active() }
     }
@@ -1474,12 +1538,13 @@ impl Filter {
     fn on(&self) -> bool {
         self.inside
             || self.active
+            || self.due
             || !self.sizes.is_empty()
             || !self.others.is_empty()
             || self.health.is_some()
             || [&self.vendor, &self.tech, &self.place, &self.model].iter().any(|f| f.is_some())
     }
-    fn fits(&self, b: &Battery, places: &HashMap<String, Inside>, capacities: &HashMap<String, f64>) -> bool {
+    fn fits(&self, b: &Battery, places: &HashMap<String, Inside>, data: &Data) -> bool {
         let same = |want: &Option<String>, is: &str| want.as_ref().is_none_or(|w| w == is.trim());
         (self.sizes.is_empty() || self.sizes.contains(&b.model.size))
             && same(&self.vendor, &b.model.vendor)
@@ -1489,7 +1554,8 @@ impl Filter {
             && same(&self.model, &b.model.id)
             && (!self.inside || places.contains_key(&b.id))
             && (!self.active || !b.retired)
-            && self.health.is_none_or(|h| !b.retired && Health::of(b, capacities) == Some(h))
+            && self.health.is_none_or(|h| !b.retired && Health::of(b, &data.capacities) == Some(h))
+            && (!self.due || to_measure(b, data, crate::work::now()))
     }
 }
 

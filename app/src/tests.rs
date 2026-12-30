@@ -410,6 +410,58 @@ fn a_battery_that_should_be_full() {
 }
 
 #[test]
+fn measured_long_ago() {
+    let day = 86400.0;
+    for (name, size) in [("due", [1100.0, 780.0]), ("due-small", [800.0, 600.0])] {
+        let mut w = Window::demo(name, size, egui::Theme::Dark);
+        assert!(!w.sees("CYCLE is due"));
+        let before = w.places();
+        let id = |w: &mut Window, no: i64| w.app().data.batteries.iter().find(|b| b.no == no).expect("in the demo").id.clone();
+        // 1 is measured just now, 6 is only charged
+        for no in [1, 6] {
+            let id = id(&mut w, no);
+            w.app().data.due.set(&id, work::now() - 400.5 * day);
+        }
+        w.steps();
+        assert_eq!(w.h.query_all_by_label("CYCLE is due").count(), 1);
+        assert_eq!(w.places(), before, "something moved");
+        w.shot("charger");
+        // both kinds have a number, and it opens the list
+        w.click("Fleet");
+        assert!(w.sees("8 new, 2 again"));
+        w.shot("fleet");
+        w.click("Show: To measure");
+        assert!(w.sees("10 of 12") && w.sees("35 days ago"));
+        w.shot("list");
+        w.click("Show all");
+        assert!(w.sees("in 310 days") || w.sees("in 311 days"));
+        // the next one first, and those without a date at the end
+        w.click("Next CYCLE");
+        assert_eq!(w.first(&["1", "2", "3", "5", "6", "12"]), "1");
+        w.click("Next CYCLE");
+        assert!(["2", "5"].contains(&&*w.first(&["1", "2", "3", "5", "6", "12"])));
+        w.app().battery = Some(id(&mut w, 6));
+        w.steps();
+        assert!(w.sees("due, 35 days ago"));
+        w.shot("battery");
+        // never: nothing is said any more
+        w.click("Settings");
+        w.shot("settings");
+        assert!(w.sees("Measure again"));
+        w.app().act(|s| s.set("again", "never"));
+        // the page does that, too
+        w.app().order.clear();
+        w.click("Batteries");
+        assert!(!w.sees("Next CYCLE"));
+        w.shot("never");
+        w.click("Charges");
+        w.click("Charges");
+        assert_eq!(w.app().order.get("batteries"), Some(&(5, true)));
+        assert!(["1", "2", "5", "6"].contains(&&*w.first(&["1", "2", "3", "5", "6", "12"])));
+    }
+}
+
+#[test]
 fn several_batteries_together() {
     let mut w = Window::demo("several", [1100.0, 780.0], egui::Theme::Dark);
     w.click("Batteries");
