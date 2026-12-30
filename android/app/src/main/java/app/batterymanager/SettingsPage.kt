@@ -20,6 +20,7 @@ class SettingsPage(context: Context, private val link: Link, private val follow:
     private val steps = choice("About every step of a program, too") { link.steps = it }
     private val full = choice("When one should be full but is still charging") { link.full = it }
     private val sound = choice("With sound when finished") { link.sound = it }
+    private val remind = choice("Once a month, when some should be measured again") { link.remind = it }
     private val paired = LinearLayout(context).apply { orientation = VERTICAL }
     /** What is shown of them now: only made again when that changes. */
     private var made: Any? = null
@@ -27,7 +28,7 @@ class SettingsPage(context: Context, private val link: Link, private val follow:
 
     init {
         box.addView(text(24f).apply { text = "Settings"; typeface = Typeface.DEFAULT_BOLD; setPadding(px(4), 0, px(4), 0) })
-        card("Messages").apply { listOf(tell, each, steps, full, sound).forEach { addView(it, LayoutParams(-1, -2)) } }
+        card("Messages").apply { listOf(tell, each, steps, full, sound, remind).forEach { addView(it, LayoutParams(-1, -2)) } }
         card("Computers").apply {
             addView(paired, LayoutParams(-1, -2))
             addView(button("Pair with another", pair), LayoutParams(-1, -2).apply { topMargin = px(10) })
@@ -72,13 +73,14 @@ class SettingsPage(context: Context, private val link: Link, private val follow:
         if (!shown) return
         tell.isChecked = link.background
         // without the first one there are no messages at all
-        listOf(steps, full, sound).forEach { it.isEnabled = link.background }
+        listOf(steps, full, sound, remind).forEach { it.isEnabled = link.background }
         // finished is the last step
         each.isEnabled = link.background && !link.steps
         each.isChecked = link.each || link.steps
         steps.isChecked = link.steps
         full.isChecked = link.full
         sound.isChecked = link.sound
+        remind.isChecked = link.remind
         val all = link.computers.all()
         val now = all.map { Triple(it.id, name(it), state(it)) }
         if (now == made) return

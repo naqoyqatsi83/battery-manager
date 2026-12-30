@@ -107,6 +107,21 @@ class Link private constructor(private val app: Context) : Waiting.Events {
         get() = prefs.getBoolean("full", true)
         set(on) = prefs.edit().putBoolean("full", on).apply()
 
+    /** Once a month, when some batteries should be measured again. Off at first. */
+    var remind: Boolean
+        get() = prefs.getBoolean("remind", false)
+        set(on) = prefs.edit().putBoolean("remind", on).apply()
+
+    /** A computer is there, and the phone is awake for it: is it time for the reminder? Then with a list from today. */
+    private fun remind(id: String) {
+        val now = System.currentTimeMillis()
+        if (!remind || !background || !Reminder.time(prefs.getLong("reminded", 0), now)) return
+        if (Reminder.old(batteries.time, now)) { ask("list 0", 3, id); return }
+        val (title, text) = Reminder.text(batteries.all, now) ?: return
+        prefs.edit().putLong("reminded", now).apply()
+        Notices.due(app, title, text)
+    }
+
     var sound: Boolean
         get() = prefs.getBoolean("sound", false)
         set(on) = prefs.edit().putBoolean("sound", on).apply()
@@ -204,14 +219,16 @@ class Link private constructor(private val app: Context) : Waiting.Events {
                 words[id] = Version.of(rest)?.words ?: 0
                 fits[id] = Version.of(rest)?.let { theirs -> Version.of(own)?.let(theirs::compareTo) } ?: 0
                 changed()
+                remind(id)
                 return "version $own"
             }
-            "ping" -> return "pong"
+            "ping" -> { remind(id); return "pong" }
             "charger" -> { chargers.got(id, rest, System.currentTimeMillis()); main.post { viewer?.invoke() } }
             "curve", "battery" -> main.post { reader?.invoke(word, rest) }
             "list" -> {
                 // the next part, until it is complete
                 batteries.got(id, rest, System.currentTimeMillis())?.let { return "list $it" }
+                remind(id)
                 main.post { reader?.invoke(word, "") }
             }
             "ask" -> { asking.add(id); Notices.ask(app, id, rest.substringBefore(' '), rest.substringAfter(' ', "").split(' ').filter { it.isNotEmpty() }) }

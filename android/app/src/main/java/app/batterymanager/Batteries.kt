@@ -6,6 +6,8 @@ import org.json.JSONObject
 
 val SIZES = listOf("AA", "AAA", "C", "D", "9V")
 
+object DateUnits { const val DAY = 86_400_000L }
+
 /** One battery in the list, as the computer shows it. */
 class Battery(val json: JSONObject) {
     val id: String = json.getString("id")
@@ -40,6 +42,16 @@ class Battery(val json: JSONObject) {
         val mah = holds.substringBefore(' ').toDoubleOrNull()
         if (mah == null || rated <= 0) whole.toDouble() else (mah * 100 / rated).coerceIn(whole.toDouble(), whole + .99)
     }
+    /** When the computer said it, in the time of the phone. */
+    var since = 0L; internal set
+    /** So many days until the next CYCLE; 0 or less: it is due, for so many days. Null: never measured, or it doesn't have to be. */
+    fun left(now: Long = System.currentTimeMillis()): Int? {
+        if (retired || !json.has("left") || json.isNull("left")) return null
+        return json.optInt("left") - ((now - since) / DateUnits.DAY).toInt()
+    }
+    fun due(now: Long = System.currentTimeMillis()) = left(now).let { it != null && it <= 0 }
+    /** Never measured, or due again. */
+    val measure get() = !retired && (state == Health.UNKNOWN || due())
     private val all = listOf(name, size, tech, place, note).joinToString(" ").lowercase()
 
     /** The same as in the window: every word must fit, and a number is the beginning of the battery's number, or its label. */
@@ -48,23 +60,23 @@ class Battery(val json: JSONObject) {
     }
 }
 
-/** Which ones to show; null or empty: all. The same as in the window. `active`: without the retired ones; with a health they are never there. `others`: any of these vendors. */
+/** Which ones to show; null or empty: all. The same as in the window. `active`: without the retired ones; with a health they are never there. `others`: any of these vendors. `measure`: for the first time or again. */
 data class Filter(
     val sizes: Set<String> = emptySet(), val inside: Boolean = false, val vendor: String? = null, val tech: String? = null, val place: String? = null,
-    val health: Health? = null, val kind: String? = null, val active: Boolean = false, val others: Set<String> = emptySet(),
+    val health: Health? = null, val kind: String? = null, val active: Boolean = false, val others: Set<String> = emptySet(), val measure: Boolean = false,
 ) {
     val on get() = this != Filter()
     fun fits(b: Battery) = (sizes.isEmpty() || b.size in sizes) && (!inside || b.inside.isNotEmpty()) &&
         (vendor == null || b.vendor == vendor) && (tech == null || b.tech == tech) && (place == null || b.place == place) &&
         (health == null || !b.retired && b.state == health) && (kind == null || b.kind == kind) && (!active || !b.retired) &&
-        (others.isEmpty() || b.vendor in others)
+        (others.isEmpty() || b.vendor in others) && (!measure || b.measure)
 
     fun size(s: String) = copy(sizes = if (s in sizes) sizes - s else sizes + s)
 
     /** Without what isn't there any more: nobody could switch it off. */
     fun among(c: Choices) = Filter(
         sizes intersect c.sizes.toSet(), inside && c.inside, vendor?.takeIf { it in c.vendors }, tech?.takeIf { it in c.techs }, place?.takeIf { it in c.places },
-        health?.takeIf { it in c.healths }, kind?.takeIf { it in c.kinds }, active && c.retired, others intersect c.makers,
+        health?.takeIf { it in c.healths }, kind?.takeIf { it in c.kinds }, active && c.retired, others intersect c.makers, measure && c.measure,
     )
 }
 
@@ -81,6 +93,7 @@ class Choices(all: List<Battery>, now: Boolean) {
     val healths = Health.entries.filter { h -> all.any { !it.retired && it.state == h } }
     val kinds = all.map { it.kind }.toSet()
     val retired = all.any { it.retired }
+    val measure = all.any { it.measure }
 }
 
 /** The last list of batteries. It stays on the phone for when no computer is there. Which computer it is from is kept as its id. */
@@ -98,6 +111,7 @@ class Batteries(private val load: () -> String, private val save: (String) -> Un
             val j = JSONObject(load())
             all = read(j.getJSONArray("all"))
             time = j.getLong("time")
+            all.forEach { it.since = time }
             computer = j.getString("computer")
         } catch (_: JSONException) {}
     }
@@ -117,6 +131,7 @@ class Batteries(private val load: () -> String, private val save: (String) -> Un
             if (!j.isNull("next") && some.isNotEmpty()) return parts.size
         } catch (_: JSONException) { return null }
         all = parts.distinctBy { it.id }
+        all.forEach { it.since = now }
         time = now; computer = id; from = ""
         save(JSONObject().put("time", time).put("computer", id).put("all", JSONArray(all.map { it.json })).toString())
         return null
