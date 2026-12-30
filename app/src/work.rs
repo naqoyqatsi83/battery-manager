@@ -372,10 +372,17 @@ fn save_key(s: &Shared, key: &pair::Key) -> std::io::Result<()> {
     std::fs::rename(new, file)
 }
 
+/// Seconds until the phone is tried again. One that answers but can't be talked to, for example because the pairing was removed
+/// there, is woken for some seconds by every try: so after each failure it gets twice as long, up to five minutes.
+fn pause(failed: u32) -> u64 {
+    (15 << failed.min(5)).min(300)
+}
+
 /// Looks for the phone and stays connected to it. A phone that is asleep is woken by every question, so there are few of
 /// them: its last address now and then, the whole network seldom.
 fn phone(s: &Shared) {
     let mut searched = None::<Instant>;
+    let mut failed = 0;
     loop {
         if let Some(key) = load_key(s) {
             let mut here = address(s).map_or_else(Vec::new, |a| find::ask(&[a], 1).unwrap_or_default());
@@ -383,8 +390,11 @@ fn phone(s: &Shared) {
                 here = find::search().unwrap_or_default();
                 searched = Some(Instant::now());
             }
+            // one that isn't there at all is no failure: it is found soon after it comes back
+            failed = if here.is_empty() { 0 } else { failed + 1 };
             for p in here {
                 let Ok(t) = pair::talk(p, &key, NAME) else { continue };
+                failed = 0;
                 let _ = s.store().set("phone_address", &p.to_string());
                 println!("the phone is there");
                 let end = hold(s, t, &key);
@@ -394,10 +404,10 @@ fn phone(s: &Shared) {
         }
         // a newly paired phone doesn't wait
         let key = load_key(s);
-        for _ in 0..15 {
+        for _ in 0..pause(failed) {
             std::thread::sleep(Duration::from_secs(1));
             if load_key(s) != key {
-                searched = None;
+                (searched, failed) = (None, 0);
                 break;
             }
         }
@@ -665,6 +675,11 @@ mod tests {
     use battery_core::charger::pretend::packet;
     use battery_core::store::Model;
     use std::io::{Read, Write};
+
+    #[test]
+    fn a_phone_that_refuses_is_left_alone() {
+        assert_eq!([0, 1, 2, 3, 4, 5, 6, u32::MAX].map(pause), [15, 30, 60, 120, 240, 300, 300, 300]);
+    }
 
     #[test]
     fn finished_batteries_are_told_together_and_once() {
