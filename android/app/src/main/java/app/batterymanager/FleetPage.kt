@@ -87,9 +87,10 @@ class FleetPage(
     private fun fill(f: Fleet) {
         fun of(h: Health) = f.health.getValue(h)
         fun by(h: Health) = Filter(health = h, active = true)
+        box.addView(number("Batteries", f.count, if (f.retired > 0) "and ${f.retired} retired" else "in use or waiting", null, Filter(active = true)), LayoutParams(-1, -2).apply { topMargin = px(10) })
         pair(
-            number("Batteries", f.count, if (f.retired > 0) "and ${f.retired} retired" else "in use or waiting", null, Filter(active = true)),
             number("Good", of(Health.GOOD), "${Fleet.share(of(Health.GOOD), f.measured)} of the measured", ink(Health.GOOD), by(Health.GOOD)),
+            number("Weak", of(Health.WEAK), "${Fleet.share(of(Health.WEAK), f.measured)} of the measured", ink(Health.WEAK), by(Health.WEAK)),
         )
         pair(
             number("Worn out", of(Health.WORN), "${Fleet.share(of(Health.WORN), f.measured)} of the measured", ink(Health.WORN), by(Health.WORN)),

@@ -289,22 +289,27 @@ impl App {
         ui.spacing_mut().item_spacing.y = 12.0;
         let (measured, can) = f.measured();
         let [good, weak, worn, unknown] = f.health;
-        ui.columns(4, |c| {
+        // in a narrow window there is no room for more words
+        let (share, done) = if ui.available_width() < 900.0 { ("", "done") } else { (" of the measured", "are measured") };
+        ui.columns(5, |c| {
             let away = self.data.batteries.len() - f.count;
             let text = if away > 0 { format!("and {away} retired") } else { "in use or waiting".into() };
             if tile(&mut c[0], "Batteries", f.count.to_string(), &text, None, true) {
                 open = Some(Filter::active());
             }
-            let of = |n: usize| if measured > 0 { format!("{} of the measured", percent(n as f64 / measured as f64)) } else { "-".into() };
+            let of = |n: usize| if measured > 0 { format!("{}{share}", percent(n as f64 / measured as f64)) } else { "-".into() };
             if tile(&mut c[1], "Good", good.to_string(), &of(good), Some(GREEN), good > 0) {
                 open = Some(Filter::health(Health::Good));
             }
-            if tile(&mut c[2], "Worn out", worn.to_string(), &of(worn), Some(RED), worn > 0) {
+            if tile(&mut c[2], "Weak", weak.to_string(), &of(weak), Some(ORANGE), weak > 0) {
+                open = Some(Filter::health(Health::Weak));
+            }
+            if tile(&mut c[3], "Worn out", worn.to_string(), &of(worn), Some(RED), worn > 0) {
                 open = Some(Filter::health(Health::Worn));
             }
-            let text = if unknown == 0 { "all are measured".into() } else { format!("{measured} of {can} are measured") };
-            let grey = grey(&c[3]);
-            if tile(&mut c[3], "To measure", unknown.to_string(), &text, Some(grey), unknown > 0) {
+            let text = if unknown == 0 { "all are measured".into() } else { format!("{measured} of {can} {done}") };
+            let grey = grey(&c[4]);
+            if tile(&mut c[4], "To measure", unknown.to_string(), &text, Some(grey), unknown > 0) {
                 open = Some(Filter::health(Health::Unknown));
             }
         });

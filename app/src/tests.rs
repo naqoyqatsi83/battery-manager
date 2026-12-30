@@ -543,12 +543,21 @@ fn the_whole_fleet() {
     for (name, size, theme) in [("fleet", [1100.0, 1500.0], egui::Theme::Dark), ("fleet-light", [800.0, 1700.0], egui::Theme::Light)] {
         let mut w = Window::demo(name, size, theme);
         w.click("Fleet");
-        assert!(w.sees("Types, the best first") && w.sees("4 of 12 are measured") && w.sees("nothing measured yet"));
+        let measured = if size[0] < 900.0 { "4 of 12 done" } else { "4 of 12 are measured" };
+        assert!(w.sees("Types, the best first") && w.sees(measured) && w.sees("nothing measured yet"));
         w.shot("demo");
         many(&mut w);
         w.steps();
         assert!(w.sees("and 1 retired") && w.sees("Vendors: others"));
         w.shot("many");
+        // every state of health has a number that opens the list
+        let data = &w.app().data;
+        let (health, all) = (crate::fleet::Fleet::new(&data.batteries, &data.capacities).health, data.batteries.len());
+        for (name, count) in ["Good", "Weak", "Worn out", "To measure"].into_iter().zip(health) {
+            w.click("Fleet");
+            w.click(&format!("Show: {name}"));
+            assert!(count > 0 && w.app().page == Page::Batteries && w.sees(&format!("{count} of {all}")), "{name}: {count} of {all}");
+        }
     }
 }
 
