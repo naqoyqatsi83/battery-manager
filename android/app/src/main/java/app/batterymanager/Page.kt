@@ -6,7 +6,6 @@ import android.content.res.ColorStateList
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
-import android.view.Gravity
 import android.view.View
 import android.widget.Button
 import android.widget.LinearLayout
@@ -27,8 +26,10 @@ abstract class Page(context: Context) : LinearLayout(context) {
     protected val dp = resources.displayMetrics.density
     protected fun px(x: Int) = (x * dp).toInt()
     protected fun text(size: Float) = TextView(context).apply { textSize = size }
-    protected fun button(name: String, action: () -> Unit) = Button(context).apply { isAllCaps = false; text = name; setOnClickListener { action() } }
-    protected fun buttons(vararg all: Button) = LinearLayout(context).apply { gravity = Gravity.CENTER; all.forEach { addView(it) } }
+    protected fun button(name: String, action: () -> Unit) = Pill(context, name, action = action)
+    /** The one that somebody most likely wants here. */
+    protected fun first(name: String, action: () -> Unit) = Pill(context, name, Pill.Kind.MAIN, action = action)
+    protected fun buttons(vararg all: Button) = Pill.row(context, *all).apply { setPadding(px(12), px(8), px(12), px(8)) }
 
     /** Something to tap has to look like it: a surface of its own that answers to the finger. */
     protected fun surface(color: Int, ink: Int, round: Int, line: Int = 0): RippleDrawable {

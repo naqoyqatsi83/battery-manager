@@ -57,7 +57,7 @@ class BatteriesPage(context: Context, private val batteries: Batteries, private 
             addView(every)
         })
         addView(list.apply { adapter = rows; setOnItemClickListener { _, _, i, _ -> hideKeys(); seen.getOrNull(i)?.let(choose) } }, LayoutParams(-1, 0, 1f))
-        addView(buttons(button("Back", leave), button("Find a set") { hideKeys(); set() }, button("Scan a sticker") { hideKeys(); scan() }), LayoutParams(-1, -2))
+        addView(buttons(button("Back", leave), button("Find a set") { hideKeys(); set() }, first("Scan a sticker") { hideKeys(); scan() }), LayoutParams(-1, -2))
         find.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
             override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}

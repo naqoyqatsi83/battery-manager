@@ -12,7 +12,6 @@ import android.graphics.Paint
 import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
-import android.text.format.DateUtils
 import android.util.Size
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
@@ -86,15 +85,13 @@ class MainActivity : ComponentActivity() {
         big = text(30f).also(box::addView)
         detail = text(18f).also(box::addView)
         inside = ChargerView(this) { curves.open(it); opened() }.also { box.addView(it, LinearLayout.LayoutParams(-1, -2)) }
-        fun button(size: Float, action: () -> Unit) = Button(this).apply { isAllCaps = false; textSize = size; setPadding(2 * space, space, 2 * space, space); setOnClickListener { action() } }
-        charger = button(22f) { scan(true) }.apply { text = "Scan the charger" }
-        pair = button(16f) { scan(false) }.apply { text = "Pair with a computer" }
-        drawer = button(16f) { list.open(); opened() }.apply { text = "Batteries" }
-        together = button(16f) { fleet.open(); opened() }.apply { text = "Fleet" }
-        choices = button(16f) { settings.open(); opened() }.apply { text = "Settings" }
-        // three of them have to fit next to each other
-        listOf(drawer, together, choices).forEach { it.setPadding(space, space, space, space) }
-        box.addView(LinearLayout(this).apply { gravity = Gravity.CENTER; listOf(drawer, together, choices, pair).forEach { addView(it) } }, LinearLayout.LayoutParams(-2, -2).apply { topMargin = space; bottomMargin = space })
+        charger = Pill(this, "Scan the charger", Pill.Kind.MAIN, 20f) { scan(true) }
+        pair = Pill(this, "Pair with a computer", Pill.Kind.MAIN, 20f) { scan(false) }
+        drawer = Pill(this, "Batteries") { list.open(); opened() }
+        together = Pill(this, "Fleet") { fleet.open(); opened() }
+        choices = Pill(this, "Settings") { settings.open(); opened() }
+        box.addView(Pill.row(this, drawer, together, choices), LinearLayout.LayoutParams(-1, -2).apply { topMargin = space; bottomMargin = space / 2 })
+        box.addView(pair, LinearLayout.LayoutParams(-2, -2).apply { bottomMargin = space })
 
         preview = PreviewView(this)
         hint = text(18f).apply { setBackgroundColor(0xB0000000.toInt()); setTextColor(0xFFFFFFFF.toInt()) }
@@ -105,18 +102,18 @@ class MainActivity : ComponentActivity() {
             setBackgroundColor(0xFF000000.toInt())
             addView(preview)
             marks = Marks(context).also { addView(it, FrameLayout.LayoutParams(-1, -1)) }
-            done = button(22f, ::keep)
+            done = Pill(context, "", Pill.Kind.MAIN, 20f, ::keep)
             addView(LinearLayout(context).apply {
                 orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
-                other = button(16f) {
+                other = Pill(context, "Other way round", Pill.Kind.OVER) {
                     scan.turn()
                     seen(scan.live, scan.best, scan.unsure)
-                }.apply { text = "Other way round" }
+                }
                 addView(done, LinearLayout.LayoutParams(-2, -2).apply { bottomMargin = space / 2 })
                 addView(other, LinearLayout.LayoutParams(-2, -2).apply { bottomMargin = space })
                 addView(hint, LinearLayout.LayoutParams(-1, -2))
             }, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
-            light = button(16f) { shine(!lit) }
+            light = Pill(context, "Light on", Pill.Kind.OVER) { shine(!lit) }
             if (!packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_FLASH)) light.visibility = View.GONE
             addView(light, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.END).apply { setMargins(space, space, space, space) })
         }
@@ -134,7 +131,7 @@ class MainActivity : ComponentActivity() {
         fleet = FleetPage(this, link.batteries, link::list, { list.shown }, { list.open(it); fleet.run(false); opened() }, { one.open(it); opened() }, ::goBack)
         one = BatteryPage(this, link::battery, { d, c -> curves.open(d, c); opened() }, ::goBack)
         curves = CurvePage(this, link::curve, ::goBack)
-        settings = SettingsPage(this, link, { if (it) allowNotices(); Listener.follow(this) }, ::computers, { scan(false) }, ::goBack)
+        settings = SettingsPage(this, link, { if (it) allowNotices(); Listener.follow(this) }, ::remove, { scan(false) }, ::goBack)
         setContentView(FrameLayout(this).apply {
             listOf(page, fleet, list, sets, one, curves, settings).forEach { addView(it, FrameLayout.LayoutParams(-1, -1)) }
             addView(scanner)
@@ -254,22 +251,11 @@ class MainActivity : ComponentActivity() {
         detail.textSize = if (now == null) 18f else 14f
     }
 
-    /** The paired ones: a tap on one removes it. */
-    private fun computers() {
-        val all = link.computers.all()
-        val names = all.map {
-            val name = it.name.ifEmpty { "New computer" }
-            if (it.seen == 0L) "$name\nnot connected yet"
-            else "$name\nlast connected ${DateUtils.getRelativeTimeSpanString(it.seen * 1000, System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS)}"
-        }
-        AlertDialog.Builder(this).setTitle("Paired computers. Tap one to remove it")
-            .setItems(names.toTypedArray()) { _, i ->
-                AlertDialog.Builder(this).setTitle("Remove this computer?").setMessage("${names[i]}\n\nTo use it again, pair with it again.")
-                    .setPositiveButton("Remove") { _, _ -> link.remove(all[i].id); Listener.follow(this); show() }
-                    .setNegativeButton("Cancel", null).show()
-            }
-            .setPositiveButton("Pair with another") { _, _ -> scan(false) }
-            .setNegativeButton("Close", null).show()
+    /** Not without asking: to use it again, somebody has to go to the computer. */
+    private fun remove(one: Computers.One) {
+        AlertDialog.Builder(this).setTitle("Remove this computer?").setMessage("${SettingsPage.name(one)}\n\nTo use it again, pair with it again.")
+            .setPositiveButton("Remove") { _, _ -> link.remove(one.id); Listener.follow(this); show() }
+            .setNegativeButton("Cancel", null).show()
     }
 
     // ---- the camera: the computer's QR code, or the stickers ----
