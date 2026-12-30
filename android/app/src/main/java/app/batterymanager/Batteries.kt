@@ -33,6 +33,8 @@ class Battery(val json: JSONObject) {
         !health.endsWith("%") -> null
         else -> Health.entries.find { it.ink == color }
     }
+    /** What it holds in mAh. Null: not measured, or it can't be. */
+    val mah = if (state == null || state == Health.UNKNOWN) null else holds.substringBefore(' ').toDoubleOrNull()
     /** What it holds, in percent of the label: finer than `health`, to compare, but never another number. */
     val part = health.removeSuffix("%").trim().toIntOrNull()?.let { whole ->
         val mah = holds.substringBefore(' ').toDoubleOrNull()

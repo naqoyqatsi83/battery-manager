@@ -13,7 +13,7 @@ What is new for the people who use it. The files are on the
 - **Phone, Fleet:** the same in the app, a bit simpler. Without the computer it shows the last list
 - **Batteries, Find a set:** for a device that needs several batteries. Say which size and how many, and it suggests those that
   hold about the same, in mAh and not in percent of the label, the same type first. "Take them" says at once what they are used
-  in. So far only in the window (#52)
+  in. The app has it, too, but there it only suggests them (#52)
 - **Batteries, more filters:** by health, also those that aren't measured yet, and without the retired ones. In the window and in
   the app (#51)
 

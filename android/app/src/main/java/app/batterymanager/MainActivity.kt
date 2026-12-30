@@ -46,6 +46,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var list: BatteriesPage
     private lateinit var one: BatteryPage
     private lateinit var fleet: FleetPage
+    private lateinit var sets: SetPage
     private lateinit var settings: SettingsPage
     private lateinit var drawer: Button
     private lateinit var together: Button
@@ -128,13 +129,14 @@ class MainActivity : ComponentActivity() {
             addView(charger, LinearLayout.LayoutParams(-2, -2).apply { gravity = Gravity.CENTER_HORIZONTAL; topMargin = space / 2; bottomMargin = space / 2 })
             addView(version, LinearLayout.LayoutParams(-1, -2))
         }
-        list = BatteriesPage(this, link.batteries, link::list, { one.open(it); opened() }, { scan(true, true) }, ::goBack)
+        list = BatteriesPage(this, link.batteries, link::list, { one.open(it); opened() }, { sets.open(); opened() }, { scan(true, true) }, ::goBack)
+        sets = SetPage(this, link.batteries, { one.open(it); opened() }, ::goBack)
         fleet = FleetPage(this, link.batteries, link::list, { list.shown }, { list.open(it); fleet.run(false); opened() }, { one.open(it); opened() }, ::goBack)
         one = BatteryPage(this, link::battery, { d, c -> curves.open(d, c); opened() }, ::goBack)
         curves = CurvePage(this, link::curve, ::goBack)
         settings = SettingsPage(this, link, { if (it) allowNotices(); Listener.follow(this) }, ::computers, { scan(false) }, ::goBack)
         setContentView(FrameLayout(this).apply {
-            listOf(page, fleet, list, one, curves, settings).forEach { addView(it, FrameLayout.LayoutParams(-1, -1)) }
+            listOf(page, fleet, list, sets, one, curves, settings).forEach { addView(it, FrameLayout.LayoutParams(-1, -1)) }
             addView(scanner)
             setOnApplyWindowInsetsListener { v, i -> i.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.ime()).let { v.setPadding(it.left, it.top, it.right, it.bottom) }; i }
         })
@@ -160,7 +162,7 @@ class MainActivity : ComponentActivity() {
     private val back = object : OnBackPressedCallback(false) { override fun handleOnBackPressed() = goBack() }
 
     /** Is something over the first page? Then the back button closes that and not the app. */
-    private fun opened() { back.isEnabled = scanner.visibility == View.VISIBLE || curves.what != null || one.id != null || list.shown || fleet.shown || settings.shown }
+    private fun opened() { back.isEnabled = scanner.visibility == View.VISIBLE || curves.what != null || one.id != null || sets.shown || list.shown || fleet.shown || settings.shown }
 
     private fun goBack() {
         when {
@@ -168,6 +170,7 @@ class MainActivity : ComponentActivity() {
             settings.shown -> settings.close()
             curves.what != null -> curves.close()
             one.id != null -> one.close()
+            sets.shown -> sets.close()
             // the page Fleet can be behind the list: it goes on there
             list.shown -> { list.close(); fleet.run(true) }
             else -> fleet.close()
@@ -178,7 +181,7 @@ class MainActivity : ComponentActivity() {
     private fun answer(word: String, text: String) = when (word) {
         "curve" -> curves.got(text)
         "battery" -> one.got(text)
-        else -> { list.show(); fleet.show() }
+        else -> { list.show(); fleet.show(); sets.show() }
     }
 
     override fun onStart() {
@@ -226,6 +229,7 @@ class MainActivity : ComponentActivity() {
         together.visibility = drawer.visibility
         list.connected(link.computer != null)
         fleet.connected(link.computer != null)
+        sets.connected(link.computer != null)
         charger.visibility = if (paired) View.VISIBLE else View.GONE
         choices.visibility = charger.visibility
         pair.visibility = if (paired) View.GONE else View.VISIBLE

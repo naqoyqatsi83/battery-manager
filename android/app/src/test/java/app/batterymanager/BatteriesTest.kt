@@ -110,6 +110,41 @@ class BatteriesTest {
         assertNull(Fleet.under(emptyList(), .5f))
     }
 
+    private fun cell(no: Int, held: Int?, kind: String = "one", tech: String = "NiMH", place: String = "", retired: Boolean = false, size: String = "AA") = Battery(org.json.JSONObject(
+        """{"id":"b${no + 10}","no":$no,"name":"$kind","size":"$size","tech":"$tech","rated":2000,"place":"$place","retired":$retired""" +
+            (if (tech == "Li-ion") ""","health":"not for this charger","color":"red"}""" else if (held == null) "}" else ""","health":"90 %","color":"green","holds":"$held mAh"}""")))
+    private fun numbers(f: List<Fit>) = f.map { x -> x.all.map { it.no } }
+
+    /** The same as in the window (sets.rs). */
+    @Test fun aSetThatFits() {
+        // what they hold counts, not the percent
+        val three = listOf(cell(1, 1200, "small"), cell(2, 1830, "middle"), cell(3, 1800, "big"))
+        val two = Sets.find(three, "AA", 2, false)
+        assertEquals(listOf(listOf(2, 3)), numbers(two))
+        assertTrue(!two[0].sameKind && two[0].apart < .02)
+        // three only with the small one: it is said how bad that is
+        assertTrue(Sets.find(three, "AA", 3, false).single().apart > .3)
+        assertTrue(Sets.find(three, "AA", 4, false).isEmpty() && Sets.find(three, "AA", 1, false).isEmpty())
+
+        // the same type first, then the strongest; 7 lies between 1 and 2, and 5 and 6 don't fit
+        val held = listOf(1900, 1880, 1500, 1490, 1000, 700)
+        val seven = held.mapIndexed { i, x -> cell(i + 1, x) } + cell(7, 1885, "other", "NiMH, ready to use")
+        assertEquals(listOf(listOf(1, 2), listOf(3, 4)), numbers(Sets.find(seven, "AA", 2, false)))
+        assertEquals(listOf(listOf(1, 7, 2)), numbers(Sets.find(seven, "AA", 3, false)))
+    }
+
+    @Test fun whoIsLeftOut() {
+        val all = listOf(
+            cell(1, 1800), cell(2, 1800, retired = true), cell(3, 1800, place = "torch"), cell(4, 1800, "zinc", "NiZn"),
+            cell(5, null, "lithium", "Li-ion"), cell(6, 1800, size = "AAA"), cell(7, null),
+        )
+        // 1 and 4 hold the same, but don't have the same voltage
+        assertTrue(Sets.find(all, "AA", 2, false).isEmpty())
+        assertEquals(listOf(listOf(1, 3)), numbers(Sets.find(all, "AA", 2, true)))
+        assertEquals(Sets.Left(2, 1, 1), Sets.left(all, "AA"))
+        assertEquals(listOf("AA", "AA"), listOf(Sets.usual(all), Sets.usual(emptyList())))
+    }
+
     @Test fun neverAnotherNumberThanTheComputer() {
         fun part(health: Int, holds: String) = Battery(org.json.JSONObject("""{"id":"a","no":1,"rated":950,"health":"$health %","color":"orange","holds":"$holds"}""")).part!!
         // 759.6 mAh are 79 %, but rounded to 760 they would be 80

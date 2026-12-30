@@ -3,9 +3,11 @@ package app.batterymanager
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.res.ColorStateList
+import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
 import android.view.Gravity
+import android.view.View
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -32,6 +34,19 @@ abstract class Page(context: Context) : LinearLayout(context) {
     protected fun surface(color: Int, ink: Int, round: Int, line: Int = 0): RippleDrawable {
         fun shape(fill: Int) = GradientDrawable().apply { setColor(fill); cornerRadius = round * dp; if (line != 0) setStroke(px(1), line) }
         return RippleDrawable(ColorStateList.valueOf(faded(ink, 60)), shape(color), shape(ink))
+    }
+    /** Something to choose, that can be seen as that also while it is off. */
+    protected fun chip(name: String, on: Boolean, ink: Int, action: (View) -> Unit): TextView {
+        val blue = context.getColor(R.color.blue)
+        val c = text(14f)
+        c.text = name
+        c.setPadding(px(14), px(9), px(14), px(9))
+        c.setTextColor(if (on) blue else ink)
+        if (on) c.typeface = Typeface.DEFAULT_BOLD
+        c.background = surface(if (on) faded(blue, 45) else 0, ink, 18, if (on) blue else faded(ink, 90))
+        c.isSelected = on
+        c.setOnClickListener(action)
+        return c
     }
     protected fun faded(color: Int, alpha: Int) = (color and 0xFFFFFF) or (alpha shl 24)
 
