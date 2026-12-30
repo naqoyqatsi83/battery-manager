@@ -9,6 +9,7 @@ mod outlook;
 mod pages;
 mod phone;
 mod service;
+mod sets;
 mod stickers;
 #[cfg(test)]
 mod tests;

@@ -454,6 +454,44 @@ fn several_batteries_together() {
 }
 
 #[test]
+fn a_set_that_fits_together() {
+    for (name, size, theme) in [("set", [1100.0, 780.0], egui::Theme::Dark), ("set-light", [800.0, 600.0], egui::Theme::Light)] {
+        let mut w = Window::demo(name, size, theme);
+        w.click("Batteries");
+        w.click("Find a set");
+        // 5 and 6 are in the torch
+        assert!(w.sees("2 % apart, they fit well") && w.sees("1720 to 1756 mAh") && w.sees("2 used in something"));
+        w.shot("two");
+        let top = w.h.get_by_label("4 batteries").rect().top();
+        w.click("3 batteries");
+        assert_eq!(w.h.get_by_label("4 batteries").rect().top(), top, "something moved");
+        assert!(w.sees("Only 2 AA batteries are measured and free") && !w.sees("Take "));
+        w.click("Also those that are used in something");
+        assert!(w.sees("now in: torch") && !w.sees("used in something."));
+        w.shot("three");
+        w.click("2 batteries");
+        w.click("Also those that are used in something");
+        // the one that is taken gets its place, the others keep theirs
+        w.click("Take 1, 2");
+        assert!(w.sees("Used in, for 2 batteries"));
+        let forms::Form::UsedIn(_, place) = &mut w.app().form else { panic!("the window is open") };
+        *place = "radio".into();
+        w.steps();
+        w.click("Save");
+        let there: Vec<i64> = w.app().data.batteries.iter().filter(|b| b.place == "radio").map(|b| b.no).collect();
+        assert_eq!(there, [1, 2]);
+        w.click("Find a set");
+        assert!(w.sees("is measured and free") || w.sees("are measured and free"));
+        w.click("Close");
+        many(&mut w);
+        w.click("Find a set");
+        w.click("3 batteries");
+        assert!(w.sees("Take "));
+        w.shot("many");
+    }
+}
+
+#[test]
 fn filters_and_what_is_in_the_charger() {
     let mut w = Window::demo("filters", [1100.0, 780.0], egui::Theme::Dark);
     w.click("Batteries");

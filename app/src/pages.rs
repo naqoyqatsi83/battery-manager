@@ -608,6 +608,9 @@ impl App {
                     .desired_width(260.0)
                     .margin(vec2(10.0, 6.0)),
             );
+            if ui.button("Find a set").on_hover_text("Batteries that fit together, for a device that needs several").clicked() {
+                self.form = Form::set(&self.data, self.filter.sizes.iter().next());
+            }
             if ui.button("Types").clicked() {
                 self.form = Form::Types;
             }

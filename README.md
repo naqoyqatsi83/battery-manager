@@ -24,6 +24,7 @@ good.
 - **Every battery has a life:** its measured capacity in percent, how it ages, and all its charges with their curves
 - **The whole fleet on one page:** how many are good, which types last, and which batteries still have to be measured. On the
   phone, too
+- **Batteries that fit together:** say that you need three AA, and it suggests a set that holds about the same
 - **No typing:** small stickers on the batteries, one look with the phone's camera, and it knows which one is in which slot.
   The phone asks by itself when something new is in the charger, and tells when the batteries are finished
 - **The charger on the phone:** the app shows live what is in the charger, how far it is, and when it is ready
