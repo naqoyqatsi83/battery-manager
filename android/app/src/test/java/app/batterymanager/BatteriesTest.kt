@@ -136,16 +136,20 @@ class BatteriesTest {
         }
         // the reminder
         assertNull(Reminder.text(list(b(1, 5), b(2, null)).all, now))
-        assertEquals("A battery should be measured again" to "1. A new CYCLE tells how good it is now.", Reminder.text(list(b(1, 0), b(2, 9)).all, now))
+        assertEquals("A battery should be measured again" to "1. A new CYCLE tells how good it is.", Reminder.text(list(b(1, 0), b(2, 15)).all, now))
+        // the others of the same week, or nobody would hear about them for a month
+        assertEquals("A battery should be measured again" to "1 now, and 2 more in the next two weeks. A new CYCLE tells how good they are.", Reminder.text(list(b(1, 0), b(2, 1), b(3, 14), b(4, 15), b(5, null)).all, now))
         val many = list(*(1..12).map { b(it, -it) }.toTypedArray()).all
-        assertEquals("12 batteries should be measured again" to "12, 11, 10, 9, 8, 7, 6, 5, 4, 3 and 2 more. A new CYCLE tells how good they are now.", Reminder.text(many, now))
+        assertEquals("12 batteries should be measured again" to "12, 11, 10, 9, 8, 7, 6, 5, 4, 3 and 2 more. A new CYCLE tells how good they are.", Reminder.text(many, now))
         assertTrue(Reminder.time(0, now) && Reminder.time(now - 30 * day, now) && !Reminder.time(now - 29 * day, now) && Reminder.time(now + day, now))
         assertTrue(Reminder.old(0, now) && !Reminder.old(now - 1000, now) && Reminder.old(now - day, now))
         // the number on the page Fleet, and what it opens. These are asked for today
         val today = list(b(1, -3), b(2, 100), b(3, null, health = ""), time = System.currentTimeMillis()).all
         assertEquals(1, Fleet(today).again)
         assertEquals(listOf(1, 3), today.filter { Filter(active = true, measure = true).fits(it) }.map { it.no })
-        assertEquals(Filter(), Filter(measure = true).among(Choices(listOf(today[1]), true)))
+        val week = list(b(1, -3), b(2, 100), b(3, 7), time = System.currentTimeMillis()).all
+        assertEquals(listOf(1) to listOf(1, 3), Filter(measure = true).let { f -> week.filter(f::fits).map { it.no } to week.filter(f.copy(soon = true)::fits).map { it.no } })
+        assertEquals(Filter(), Filter(measure = true, soon = true).among(Choices(listOf(today[1]), true)))
     }
 
     /** The same as in the window (sets.rs). */
