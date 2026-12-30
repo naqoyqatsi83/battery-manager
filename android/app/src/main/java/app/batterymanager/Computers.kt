@@ -23,6 +23,8 @@ class Computers(private val load: () -> String, private val save: (String) -> Un
     @Synchronized fun add(key: ByteArray) { if (all().none { it.key.contentEquals(key) }) put(all() + One(key, 0, "")) }
     @Synchronized fun remove(id: String) = put(all().filter { it.id != id })
     @Synchronized fun met(id: String, name: String, now: Long) = put(all().map { if (it.id == id) One(it.key, now, name) else it })
+    /** The connection has ended: it was here until now. */
+    @Synchronized fun left(id: String, now: Long) = put(all().map { if (it.id == id) One(it.key, now, it.name) else it })
 }
 
 /** Finished batteries, or steps, that were told already: the computer repeats itself after every reconnect. */

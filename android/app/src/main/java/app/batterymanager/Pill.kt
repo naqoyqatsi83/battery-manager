@@ -11,10 +11,10 @@ import android.view.Gravity
 import android.widget.Button
 import android.widget.LinearLayout
 
-/** All buttons of the app. MAIN: what somebody most likely wants here, at most one on a page. OVER: on the camera's picture. */
+/** All buttons of the app. MAIN: what somebody most likely wants here, at most one on a page. QUIET: only words, for what is hardly ever needed. OVER: on the camera's picture. */
 @SuppressLint("ViewConstructor")
 class Pill(context: Context, name: String, kind: Kind = Kind.CALM, size: Float = 15f, action: () -> Unit) : Button(context) {
-    enum class Kind { MAIN, CALM, OVER }
+    enum class Kind { MAIN, CALM, QUIET, OVER }
 
     init {
         val dp = resources.displayMetrics.density
@@ -24,12 +24,13 @@ class Pill(context: Context, name: String, kind: Kind = Kind.CALM, size: Float =
         val ink = when (kind) {
             // the blue for the night is a light one
             Kind.MAIN -> if (night) black else white
-            Kind.CALM -> if (night) white else black
+            Kind.CALM, Kind.QUIET -> if (night) white else black
             Kind.OVER -> white
         }
         val fill = when (kind) {
             Kind.MAIN -> context.getColor(R.color.blue)
             Kind.CALM -> (ink and 0xFFFFFF) or (30 shl 24)
+            Kind.QUIET -> 0
             Kind.OVER -> 0xD0202428.toInt()
         }
         fun shape(color: Int) = GradientDrawable().apply { setColor(color); cornerRadius = 26 * dp }

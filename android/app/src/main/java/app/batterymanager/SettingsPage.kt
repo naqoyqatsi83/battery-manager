@@ -57,9 +57,12 @@ class SettingsPage(context: Context, private val link: Link, private val follow:
         val words = LinearLayout(context)
         words.orientation = VERTICAL
         words.addView(this@SettingsPage.text(16f).apply { text = name(one) })
-        words.addView(this@SettingsPage.text(14f).apply { text = seen(one); alpha = .7f })
+        words.addView(this@SettingsPage.text(14f).apply {
+            text = state(one)
+            if (link.connected(one.id)) setTextColor(context.getColor(R.color.good)) else alpha = .7f
+        })
         addView(words, LayoutParams(0, -2, 1f))
-        addView(button("Remove") { remove(one) }.apply { contentDescription = "Remove ${name(one)}" }, LayoutParams(-2, -2).apply { marginStart = px(10) })
+        addView(Pill(context, "Remove", Pill.Kind.QUIET) { remove(one) }.apply { typeface = Typeface.DEFAULT; alpha = .7f; contentDescription = "Remove ${name(one)}" }, LayoutParams(-2, -2).apply { marginStart = px(10) })
     }
 
     fun open() { visibility = VISIBLE; scroll.scrollTo(0, 0); show() }
@@ -77,16 +80,20 @@ class SettingsPage(context: Context, private val link: Link, private val follow:
         full.isChecked = link.full
         sound.isChecked = link.sound
         val all = link.computers.all()
-        val now = all.map { Triple(it.id, name(it), seen(it)) }
+        val now = all.map { Triple(it.id, name(it), state(it)) }
         if (now == made) return
         made = now
         paired.removeAllViews()
         all.forEach { paired.addView(row(it), LayoutParams(-1, -2).apply { topMargin = px(8) }) }
     }
 
+    private fun state(one: Computers.One) = when {
+        link.connected(one.id) -> "connected now"
+        one.seen == 0L -> "not connected yet"
+        else -> "last connected ${DateUtils.getRelativeTimeSpanString(one.seen * 1000, System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS)}"
+    }
+
     companion object {
         fun name(one: Computers.One) = one.name.ifEmpty { "New computer" }
-        private fun seen(one: Computers.One) = if (one.seen == 0L) "not connected yet"
-            else "last connected ${DateUtils.getRelativeTimeSpanString(one.seen * 1000, System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS)}"
     }
 }

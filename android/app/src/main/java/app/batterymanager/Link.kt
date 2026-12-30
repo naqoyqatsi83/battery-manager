@@ -57,6 +57,7 @@ class Link private constructor(private val app: Context) : Waiting.Events {
     private val words = ConcurrentHashMap<String, Int>()
 
     @Volatile private var wifi: Network? = null
+    fun connected(id: String) = id in here
     val computer get() = here.values.distinct().joinToString("\n").ifEmpty { null }
     /** The connected computers with a program that is older than this app. */
     val older get() = here.filterKeys { fits[it] == -1 }.values.distinct()
@@ -189,6 +190,7 @@ class Link private constructor(private val app: Context) : Waiting.Events {
     override fun left(id: String) {
         // the question of a computer that is gone still counts, but it doesn't keep the scans from the others
         asking.remove(id)
+        computers.left(id, System.currentTimeMillis() / 1000)
         main.post { if (!waiting.connected(id)) { here.remove(id); changed() } }
     }
     override fun stranger() { main.post { stranger = true; changed() } }
