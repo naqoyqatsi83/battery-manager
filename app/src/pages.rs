@@ -665,6 +665,9 @@ impl App {
         let mut tick = None;
         let mut title = None;
         let mut own = self.widths.get("batteries").cloned().unwrap_or_default();
+        let foot = RichText::new("Health is measured by the charger's programs CYCLE and ALIVE. A + means: used before it was added, so there were more charges. Only those with at least a tenth of the capacity count.").small().color(dim(ui));
+        let foot = egui::WidgetText::from(foot).into_galley(ui, None, ui.available_width(), egui::TextStyle::Small);
+        let high = self.rows_high(ui, foot.size().y + ui.spacing().item_spacing.y);
         // one line; cut off, it shows all of it under the mouse
         let note = |b: &Battery| b.note.split_whitespace().collect::<Vec<_>>().join(" ");
         card(ui).inner_margin(egui::Margin::symmetric(12, 8)).show(ui, |ui| {
@@ -684,7 +687,7 @@ impl App {
             let ink = ui.visuals().text_color();
             let selection = &mut ui.visuals_mut().selection;
             (selection.bg_fill, selection.stroke.color) = (BLUE.gamma_multiply(0.2), ink);
-            title = table(ui, "batteries", &columns, &mut own, order, seen.len(), |row, i| {
+            title = table(ui, "batteries", &columns, &mut own, order, (seen.len(), Some(high)), |row, i| {
                 let b = &seen[i];
                 let (n, last) = charges.get(&*b.id).copied().unwrap_or_default();
                 let faded = |ui: &Ui, t: String| RichText::new(t).color(if b.retired { dim(ui) } else { ui.visuals().text_color() });
@@ -745,7 +748,16 @@ impl App {
             self.battery = go;
             self.chosen.clear();
         }
-        ui.label(RichText::new("Health is measured by the charger's programs CYCLE and ALIVE. A + means: used before it was added, so there were more charges. Only those with at least a tenth of the capacity count.").small().color(dim(ui)));
+        ui.label(foot);
+    }
+
+    /// So high can the rows of a list be that begins here, so that the page itself doesn't have to scroll. `below`: what comes
+    /// after the list. In a small window, or below open curves, it is at least a few rows, and then the page scrolls, too.
+    fn rows_high(&self, ui: &Ui, below: f32) -> f32 {
+        let (top, high) = self.sheet;
+        // the titles, and the edges of the card
+        let own = 28.0 + ui.spacing().item_spacing.y + 2.0 * 8.0 + 2.0;
+        (high - (ui.cursor().top() - top) - own - below).max(4.0 * 36.0)
     }
 
     /// Always there, so that the list doesn't move away from the mouse with the first tick.
@@ -1070,6 +1082,8 @@ impl App {
             6 => By::number(s.minutes as f64),
             _ => By::text(end(s).0),
         });
+        // the page of one battery has more above it, and scrolls as a whole
+        let high = who.then(|| self.rows_high(ui, 0.0));
         let mut go = None;
         let mut title = None;
         let mut own = self.widths.get(id).cloned().unwrap_or_default();
@@ -1096,7 +1110,7 @@ impl App {
                 ],
                 &mut own,
                 order,
-                all.len(),
+                (all.len(), high),
                 |row, i| {
                     let s = all[i];
                     row.set_selected(self.chosen.contains(&s.id));
@@ -1526,23 +1540,30 @@ fn share(columns: &[Col], own: &HashMap<String, f32>, room: f32) -> Vec<f32> {
 const NARROW: f32 = 30.0;
 const WIDE: f32 = 1500.0;
 
-/// Tells which title was clicked. `own`: the widths that were chosen with the mouse.
+/// Tells which title was clicked. `own`: the widths that were chosen with the mouse. `n` rows, and with `high` they get
+/// no more than this and scroll by themselves, the titles stay.
 fn table(
     ui: &mut Ui,
     id: &str,
     columns: &[Col],
     own: &mut HashMap<String, f32>,
     order: Option<(usize, bool)>,
-    n: usize,
+    (n, high): (usize, Option<f32>),
     mut row: impl FnMut(&mut egui_extras::TableRow, usize),
 ) -> Option<usize> {
     let mut clicked = None;
     egui::ScrollArea::horizontal().id_salt((id, "wide")).show(ui, |ui| {
         let margin = ui.visuals().table.cell_margin.sum().x;
         // the margins at the two ends lie outside
-        let widths = share(columns, own, ui.available_width() - margin * (columns.len() - 1) as f32);
-        let mut t =
-            TableBuilder::new(ui).id_salt(id).vscroll(false).sense(Sense::click()).cell_layout(Layout::left_to_right(Align::Center));
+        let bar = if high.is_some() { ui.spacing().scroll.allocated_width() } else { 0.0 };
+        let widths = share(columns, own, ui.available_width() - bar - margin * (columns.len() - 1) as f32);
+        let mut t = TableBuilder::new(ui)
+            .id_salt(id)
+            .vscroll(high.is_some())
+            .max_scroll_height(high.unwrap_or(f32::INFINITY))
+            .min_scrolled_height(high.unwrap_or(0.0))
+            .sense(Sense::click())
+            .cell_layout(Layout::left_to_right(Align::Center));
         for w in &widths {
             t = t.column(Column::exact(*w));
         }

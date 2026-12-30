@@ -92,6 +92,8 @@ pub struct App {
     ticked: BTreeSet<String>,
     /// The last one that was ticked: Shift ticks all from there.
     ticked_last: Option<String>,
+    /// Where the page begins, also if that is out of sight, and how high the window shows it.
+    sheet: (f32, f32),
     /// Just taken out of the history: can be undone until the page is left.
     undo: Option<Session>,
     /// The history shows what was removed.
@@ -126,6 +128,7 @@ impl App {
             filter: Default::default(),
             ticked: BTreeSet::new(),
             ticked_last: None,
+            sheet: (0.0, 0.0),
             undo: None,
             show_removed: false,
             find: String::new(),
@@ -247,9 +250,11 @@ impl App {
         egui::CentralPanel::default()
             .frame(egui::Frame::new().fill(ui.visuals().panel_fill).inner_margin(egui::Margin { left: 20, right: 8, top: 14, bottom: 0 }))
             .show(ui, |ui| {
+                let high = ui.available_height();
                 egui::ScrollArea::vertical().id_salt((self.page as u8, self.battery.is_some())).auto_shrink([false, false]).show(
                     ui,
                     |ui| {
+                        self.sheet = (ui.max_rect().top(), high - 20.0);
                         egui::Frame::new().inner_margin(egui::Margin { left: 0, right: 12, top: 0, bottom: 20 }).show(ui, |ui| {
                             self.notes(ui);
                             match (self.page, self.battery.clone()) {

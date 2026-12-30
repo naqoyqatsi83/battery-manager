@@ -355,7 +355,7 @@ fn back_and_forward() {
 
 #[test]
 fn sorted_lists_and_dates() {
-    let mut w = Window::demo("lists", [1100.0, 780.0], egui::Theme::Dark);
+    let mut w = Window::demo("lists", [1100.0, 820.0], egui::Theme::Dark);
     w.click("Batteries");
     assert!(w.sees("bought second-hand"));
     assert_eq!(w.first(&["1", "9", "10", "12"]), "1");
@@ -653,6 +653,46 @@ fn from_the_fleet_to_the_list() {
 }
 
 #[test]
+fn only_the_rows_scroll() {
+    for (name, size) in [("rows", [1100.0, 780.0]), ("rows-small", [800.0, 520.0])] {
+        let mut w = Window::demo(name, size, egui::Theme::Dark);
+        let all = w.app().data.sessions.clone();
+        let long = |w: &mut Window| {
+            let more =
+                (0..5).flat_map(|n| all.iter().map(move |s| battery_core::store::Session { id: format!("{}-{n}", s.id), ..s.clone() }));
+            w.app().data.sessions = more.collect();
+            many(w);
+            w.steps();
+        };
+        for (page, stays, column) in [("Batteries", "Find a set", "Health"), ("History", "Capacity", "Program")] {
+            w.click(page);
+            long(&mut w);
+            let at = |w: &Window, t: &str| w.h.get_by_label(t).rect().top();
+            let before = (at(&w, stays), at(&w, column));
+            w.shot(page);
+            let rows = |w: &Window| (1..=60).filter(|n| w.h.query_all_by_label(&n.to_string()).next().is_some()).collect::<Vec<i64>>();
+            let first = rows(&w);
+            w.h.hover_at(egui::pos2(400.0, size[1] - 120.0));
+            for _ in 0..40 {
+                w.h.event(egui::Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Point,
+                    delta: egui::vec2(0.0, -200.0),
+                    phase: egui::TouchPhase::Move,
+                    source: egui::MouseWheelSource::Wheel,
+                    modifiers: Default::default(),
+                });
+                w.steps();
+            }
+            assert_eq!((at(&w, stays), at(&w, column)), before, "{page} moved");
+            if page == "Batteries" {
+                assert!(first.contains(&1) && !first.contains(&60) && rows(&w).contains(&60) && !rows(&w).contains(&1), "{:?}", rows(&w));
+            }
+            w.shot(&format!("{page}-end"));
+        }
+    }
+}
+
+#[test]
 fn wider_columns() {
     let mut w = Window::demo("widths", [1100.0, 780.0], egui::Theme::Dark);
     w.click("Batteries");
@@ -857,9 +897,10 @@ fn pictures_for_the_readme() {
     w.app().chosen = vec![slot];
     w.steps();
     save(&mut w, "charger");
-    w.h.set_size(egui::vec2(1100.0, 780.0));
+    w.h.set_size(egui::vec2(1100.0, 820.0));
     w.click("Batteries");
     save(&mut w, "batteries");
+    w.h.set_size(egui::vec2(1100.0, 780.0));
     let battery = w.app().shared.store().open_sessions()["2"].battery.clone();
     w.app().battery = battery;
     w.steps();
