@@ -3,6 +3,7 @@
 //! `--at-login [off]` lets it start with every login, `--driver` gets the driver for the charger's cable on Windows.
 mod demo;
 mod draw;
+mod due;
 mod fleet;
 mod forms;
 mod outlook;
@@ -40,6 +41,7 @@ pub struct Data {
     by_id: HashMap<String, usize>,
     capacities: HashMap<String, f64>,
     past: outlook::Past,
+    due: due::Due,
     /// What was in the chargers of other computers in the last day.
     elsewhere: Vec<Session>,
     sessions: Vec<Session>,
@@ -154,6 +156,7 @@ impl App {
                 models: s.models()?,
                 capacities: s.capacities()?,
                 past: outlook::past(&sessions),
+                due: due::Due::new(s.setting("again")?.as_deref(), &sessions),
                 elsewhere: s.elsewhere(work::now() - 86400.0)?,
                 sessions,
                 removed: s.removed()?,

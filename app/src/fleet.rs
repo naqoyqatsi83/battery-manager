@@ -290,6 +290,8 @@ impl App {
         ui.spacing_mut().item_spacing.y = 12.0;
         let (measured, can) = f.measured();
         let [good, weak, worn, unknown] = f.health;
+        let now = crate::work::now();
+        let again = self.data.batteries.iter().filter(|b| self.data.due.now(b, now)).count();
         // in a narrow window there is no room for more words
         let (share, done) = if ui.available_width() < 900.0 { ("", "done") } else { (" of the measured", "are measured") };
         ui.columns(5, |c| {
@@ -308,10 +310,15 @@ impl App {
             if tile(&mut c[3], "Worn out", worn.to_string(), &of(worn), Some(RED), worn > 0) {
                 open = Some(Filter::health(Health::Worn));
             }
-            let text = if unknown == 0 { "all are measured".into() } else { format!("{measured} of {can} {done}") };
+            let text = match (unknown, again) {
+                (0, 0) => "all are measured".into(),
+                (_, 0) => format!("{measured} of {can} {done}"),
+                (0, _) => "measured long ago".into(),
+                _ => format!("{unknown} new, {again} again"),
+            };
             let grey = grey(&c[4]);
-            if tile(&mut c[4], "To measure", unknown.to_string(), &text, Some(grey), unknown > 0) {
-                open = Some(Filter::health(Health::Unknown));
+            if tile(&mut c[4], "To measure", (unknown + again).to_string(), &text, Some(grey), unknown + again > 0) {
+                open = Some(Filter::due());
             }
         });
 
