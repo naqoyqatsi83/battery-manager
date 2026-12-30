@@ -60,23 +60,23 @@ class Battery(val json: JSONObject) {
     }
 }
 
-/** Which ones to show; null or empty: all. The same as in the window. `active`: without the retired ones; with a health they are never there. `others`: any of these vendors. `measure`: for the first time or again. */
+/** Which ones to show; null or empty: all. The same as in the window. `active`: without the retired ones; with a health they are never there. `others`: any of these vendors. `measure`: for the first time or again; with `soon` also those of the next two weeks. */
 data class Filter(
     val sizes: Set<String> = emptySet(), val inside: Boolean = false, val vendor: String? = null, val tech: String? = null, val place: String? = null,
-    val health: Health? = null, val kind: String? = null, val active: Boolean = false, val others: Set<String> = emptySet(), val measure: Boolean = false,
+    val health: Health? = null, val kind: String? = null, val active: Boolean = false, val others: Set<String> = emptySet(), val measure: Boolean = false, val soon: Boolean = false,
 ) {
     val on get() = this != Filter()
     fun fits(b: Battery) = (sizes.isEmpty() || b.size in sizes) && (!inside || b.inside.isNotEmpty()) &&
         (vendor == null || b.vendor == vendor) && (tech == null || b.tech == tech) && (place == null || b.place == place) &&
         (health == null || !b.retired && b.state == health) && (kind == null || b.kind == kind) && (!active || !b.retired) &&
-        (others.isEmpty() || b.vendor in others) && (!measure || b.measure)
+        (others.isEmpty() || b.vendor in others) && (!measure || b.measure || soon && b.left().let { it != null && it <= Reminder.AHEAD })
 
     fun size(s: String) = copy(sizes = if (s in sizes) sizes - s else sizes + s)
 
     /** Without what isn't there any more: nobody could switch it off. */
     fun among(c: Choices) = Filter(
         sizes intersect c.sizes.toSet(), inside && c.inside, vendor?.takeIf { it in c.vendors }, tech?.takeIf { it in c.techs }, place?.takeIf { it in c.places },
-        health?.takeIf { it in c.healths }, kind?.takeIf { it in c.kinds }, active && c.retired, others intersect c.makers, measure && c.measure,
+        health?.takeIf { it in c.healths }, kind?.takeIf { it in c.kinds }, active && c.retired, others intersect c.makers, measure && c.measure, soon && measure && c.measure,
     )
 }
 

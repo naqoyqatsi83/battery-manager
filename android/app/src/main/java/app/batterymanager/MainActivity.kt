@@ -156,7 +156,7 @@ class MainActivity : ComponentActivity() {
         if (i.action == DUE) {
             // nothing may lie over the list
             curves.close(); one.close(); sets.close(); settings.close()
-            list.open(Filter(active = true, measure = true)); fleet.run(false); opened()
+            list.open(Filter(active = true, measure = true, soon = true)); fleet.run(false); opened()
         }
     }
 
