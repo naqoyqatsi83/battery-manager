@@ -25,6 +25,8 @@ class Fleet(all: List<Battery>) {
     val health = Health.entries.associateWith { h -> used.count { it.state == h } }
     val possible = health.values.sum()
     val measured = possible - health.getValue(Health.UNKNOWN)
+    /** Measured, but so long ago that it is due again. */
+    val again = used.count { it.due() }
 
     /** The same size has always the same color. */
     val sizes = SIZES.mapIndexedNotNull { i, s -> used.count { it.size == s }.takeIf { it > 0 }?.let { Slice(s, it, i) } }

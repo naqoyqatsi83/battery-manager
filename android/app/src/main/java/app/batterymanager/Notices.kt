@@ -13,6 +13,7 @@ object Notices {
     private const val ASK = 2
     private const val READY = 3
     private const val STEP = 4
+    private const val DUE = 5
 
     private fun manager(c: Context) = c.getSystemService(NotificationManager::class.java).apply {
         createNotificationChannels(listOf(
@@ -25,19 +26,21 @@ object Notices {
             NotificationChannel("step", "Steps of a program", NotificationManager.IMPORTANCE_DEFAULT).apply { setSound(null, null); enableVibration(true) },
             // rare, and the battery can be hot: with sound, and it pops up
             NotificationChannel("full-loud", "Should be full, but still charging", NotificationManager.IMPORTANCE_HIGH).apply { enableVibration(true) },
+            // it has time
+            NotificationChannel("due", "Measure again", NotificationManager.IMPORTANCE_LOW).apply { description = "Once a month, when some batteries should be measured again" },
             NotificationChannel("listening", "Connection to the computer", NotificationManager.IMPORTANCE_MIN).apply { setShowBadge(false) },
         ))
     }
 
-    private fun open(c: Context, scan: Boolean) = PendingIntent.getActivity(
-        c, if (scan) 1 else 0,
-        Intent(c, MainActivity::class.java).setAction(if (scan) MainActivity.SCAN else Intent.ACTION_MAIN).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+    private fun open(c: Context, action: String) = PendingIntent.getActivity(
+        c, 0,
+        Intent(c, MainActivity::class.java).setAction(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
         PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
     )
 
     private fun build(c: Context, channel: String, title: String, text: String, scan: Boolean) =
         Notification.Builder(c, channel).setSmallIcon(R.drawable.ic_notice).setContentTitle(title).setContentText(text)
-            .setStyle(Notification.BigTextStyle().bigText(text)).setContentIntent(open(c, scan)).setAutoCancel(true)
+            .setStyle(Notification.BigTextStyle().bigText(text)).setContentIntent(open(c, if (scan) MainActivity.SCAN else Intent.ACTION_MAIN)).setAutoCancel(true)
 
     /** The computer repeats itself after every reconnect; the same key is not news. */
     private fun news(c: Context, name: String, key: String): Boolean {
@@ -86,6 +89,10 @@ object Notices {
         val title = Regex("^(Battery \\d+|The battery) in slot \\w+").find(text)?.value ?: return "In the charger" to text
         return title to text.removePrefix(title).trim().replaceFirstChar { it.uppercase() }
     }
+
+    /** A tap shows them in the list. */
+    fun due(c: Context, title: String, text: String) =
+        manager(c).notify(DUE, build(c, "due", title, text, false).setContentIntent(open(c, MainActivity.DUE)).build())
 
     private fun channel(sound: Boolean) = if (sound) "ready-sound" else "ready"
 

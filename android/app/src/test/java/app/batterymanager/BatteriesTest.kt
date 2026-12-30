@@ -115,6 +115,39 @@ class BatteriesTest {
             (if (tech == "Li-ion") ""","health":"not for this charger","color":"red"}""" else if (held == null) "}" else ""","health":"90 %","color":"green","holds":"$held mAh"}""")))
     private fun numbers(f: List<Fit>) = f.map { x -> x.all.map { it.no } }
 
+    @Test fun measureAgain() {
+        val day = DateUnits.DAY; val now = 1000 * day
+        fun b(no: Int, left: Int?, more: String = "", health: String = "90 %") = """{"id":"b$no","no":$no,"name":"x","size":"AA","tech":"NiMH","rated":2000,"health":"$health","color":"green"${if (left == null) "" else ""","left":$left"""}$more}"""
+        fun list(vararg all: String, time: Long = now): Batteries {
+            val x = Batteries({ "" }, {})
+            assertNull(x.got("pc", """{"from":0,"next":null,"all":[${all.joinToString(",")}]}""", time))
+            return x
+        }
+        // it counts on while no computer is there, also after the app was closed
+        var store = ""
+        val x = Batteries({ store }, { store = it })
+        x.got("pc", """{"from":0,"next":null,"all":[${b(1, 2)},${b(2, null)},${b(3, 1, ""","retired":true""")}]}""", now)
+        for (y in listOf(x, Batteries({ store }, { store = it }))) {
+            val (one, two, three) = y.all
+            assertEquals(listOf(2, 2, 1, 0, -5), listOf(now, now + day - 1, now + day, now + 2 * day, now + 7 * day).map { one.left(it) })
+            assertTrue(!one.due(now + day) && one.due(now + 2 * day))
+            // an older program doesn't say it, and a retired one doesn't matter
+            assertTrue(two.left(now) == null && !two.due(now) && three.left(now) == null)
+        }
+        // the reminder
+        assertNull(Reminder.text(list(b(1, 5), b(2, null)).all, now))
+        assertEquals("A battery should be measured again" to "1. A new CYCLE tells how good it is now.", Reminder.text(list(b(1, 0), b(2, 9)).all, now))
+        val many = list(*(1..12).map { b(it, -it) }.toTypedArray()).all
+        assertEquals("12 batteries should be measured again" to "12, 11, 10, 9, 8, 7, 6, 5, 4, 3 and 2 more. A new CYCLE tells how good they are now.", Reminder.text(many, now))
+        assertTrue(Reminder.time(0, now) && Reminder.time(now - 30 * day, now) && !Reminder.time(now - 29 * day, now) && Reminder.time(now + day, now))
+        assertTrue(Reminder.old(0, now) && !Reminder.old(now - 1000, now) && Reminder.old(now - day, now))
+        // the number on the page Fleet, and what it opens. These are asked for today
+        val today = list(b(1, -3), b(2, 100), b(3, null, health = ""), time = System.currentTimeMillis()).all
+        assertEquals(1, Fleet(today).again)
+        assertEquals(listOf(1, 3), today.filter { Filter(active = true, measure = true).fits(it) }.map { it.no })
+        assertEquals(Filter(), Filter(measure = true).among(Choices(listOf(today[1]), true)))
+    }
+
     /** The same as in the window (sets.rs). */
     @Test fun aSetThatFits() {
         // what they hold counts, not the percent

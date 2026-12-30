@@ -42,6 +42,10 @@ impl Due {
     pub fn now(&self, b: &Battery, now: f64) -> bool {
         self.left(b, now).is_some_and(|d| d <= 0)
     }
+    /// It is due, but this charge doesn't measure it: now it is in the hand anyway.
+    pub fn missed(&self, s: &Session, b: &Battery, now: f64) -> bool {
+        !matches!(s.program.as_deref(), Some("Cycle" | "Alive")) && self.now(b, now)
+    }
     /// How old the measurement is, in words.
     pub fn age(&self, b: &Battery, now: f64) -> Option<String> {
         let months = ((now - self.measured.get(&b.id)?) / DAY / 30.44).round() as i64;

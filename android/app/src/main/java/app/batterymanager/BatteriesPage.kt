@@ -97,7 +97,7 @@ class BatteriesPage(context: Context, private val batteries: Batteries, private 
 
     private fun filters(c: Choices) {
         filter = filter.among(c)
-        val now = listOf(filter, c.sizes, c.inside, c.vendors, c.techs, c.places, c.healths, c.retired)
+        val now = listOf(filter, c.sizes, c.inside, c.vendors, c.techs, c.places, c.healths, c.retired, c.measure)
         if (now == made) return
         made = now
         chips.removeAllViews()
@@ -107,6 +107,7 @@ class BatteriesPage(context: Context, private val batteries: Batteries, private 
         if (c.sizes.size > 1) c.sizes.forEach { s -> chip(s, s in filter.sizes) { pick(filter.size(s)) } }
         if (c.inside) chip("In a charger", filter.inside) { pick(filter.copy(inside = !filter.inside)) }
         if (c.retired) chip("Without retired", filter.active) { pick(filter.copy(active = !filter.active)) }
+        if (c.measure) chip("To measure", filter.measure) { pick(filter.copy(measure = !filter.measure)) }
         menu("Any health", c.healths.map { it.word }, filter.health?.word) { word -> pick(filter.copy(health = Health.entries.find { it.word == word })) }
         menu("All vendors", c.vendors, filter.vendor) { pick(filter.copy(vendor = it, others = emptySet())) }
         menu("All types", c.techs, filter.tech) { pick(filter.copy(tech = it)) }
@@ -127,6 +128,8 @@ class BatteriesPage(context: Context, private val batteries: Batteries, private 
         filters(Choices(all, problem == null))
         every.visibility = if (filter.on) VISIBLE else GONE
         seen = all.filter { filter.fits(it) && it.hit(find.text.toString()) }
+        // those that wait for the longest time first, and those that were never measured after them
+        if (filter.measure) seen = seen.sortedBy { it.left() ?: Int.MAX_VALUE }
         val time = if (batteries.time == 0L) "" else DateUtils.formatDateTime(context, batteries.time, DateUtils.FORMAT_SHOW_TIME or if (DateUtils.isToday(batteries.time)) 0 else DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_ABBREV_MONTH)
         val count = if (seen.size == all.size) "${all.size} batteries" else "${seen.size} of ${all.size} batteries"
         state.text = when {
@@ -145,13 +148,14 @@ class BatteriesPage(context: Context, private val batteries: Batteries, private 
         private val more = part(14f, true).apply { maxLines = 2 }
         private val health = part(16f, false).apply { typeface = Typeface.DEFAULT_BOLD; gravity = Gravity.END }
         private val holds = part(13f, true).apply { gravity = Gravity.END }
+        private val next = part(13f, false).apply { gravity = Gravity.END }
         private val inside = part(14f, false)
 
         init {
             gravity = Gravity.CENTER_VERTICAL
             setPadding(px(20), px(8), px(20), px(8))
             addView(LinearLayout(context).apply { orientation = VERTICAL; listOf(number, name, inside, more).forEach { addView(it) } }, LayoutParams(0, -2, 1f))
-            addView(LinearLayout(context).apply { orientation = VERTICAL; addView(health, LayoutParams(-1, -2)); addView(holds, LayoutParams(-1, -2)) }, LayoutParams(-2, -2).apply { marginStart = px(12) })
+            addView(LinearLayout(context).apply { orientation = VERTICAL; addView(health, LayoutParams(-1, -2)); addView(holds, LayoutParams(-1, -2)); addView(next, LayoutParams(-1, -2)) }, LayoutParams(-2, -2).apply { marginStart = px(12) })
         }
 
         private fun put(t: TextView, text: String) { t.text = text; t.visibility = if (text.isEmpty()) GONE else VISIBLE }
@@ -167,6 +171,10 @@ class BatteriesPage(context: Context, private val batteries: Batteries, private 
             health.text = b.health.ifEmpty { "–" }
             health.setTextColor(context.ink(b.color) ?: plain)
             put(holds, if (b.health.isEmpty()) "not measured" else b.holds)
+            val left = b.left()
+            put(next, if (left == null) "" else if (left > 0) "CYCLE in $left ${if (left == 1) "day" else "days"}" else "CYCLE is due")
+            next.alpha = if (left != null && left <= 0) 1f else .7f
+            next.setTextColor((if (left != null && left <= 0) context.ink("orange") else null) ?: plain)
         }
     }
 

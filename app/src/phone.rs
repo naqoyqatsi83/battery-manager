@@ -1,5 +1,6 @@
 //! The batteries and their charges for the phone, only to read. It takes no messages longer than 8 KB.
-use crate::draw::{BLUE, Dates, health};
+use crate::draw::{BLUE, health};
+use crate::due::words;
 use crate::outlook::{Known, look, name};
 use crate::pages::{count, end, label, percent, tech};
 use battery_core::charger::{SLOTS, State, settings};
@@ -64,6 +65,7 @@ fn state_of(b: &Battery, held: Option<f64>) -> Value {
 pub fn list(from: usize, known: &Known, places: &HashMap<String, (String, &'static str)>) -> Value {
     let mut all: Vec<&Battery> = known.batteries.values().collect();
     all.sort_by_key(|b| (b.retired, b.no, &b.id));
+    let now = crate::work::now();
     let one = |b: &&Battery| {
         let mut v = json!({
             "id": b.id,
@@ -79,6 +81,10 @@ pub fn list(from: usize, known: &Known, places: &HashMap<String, (String, &'stat
         });
         let map = v.as_object_mut().unwrap();
         map.extend(state_of(b, known.capacities.get(&b.id).copied()).as_object().unwrap().clone());
+        // the phone counts on from there: its clock can be another one, and a program from before doesn't say it
+        if let Some(days) = known.due.left(b, now) {
+            map.insert("left".into(), json!(days));
+        }
         if let Some((text, color)) = places.get(&b.id) {
             map.extend([("in".to_string(), json!(text)), ("ink".to_string(), json!(color))]);
         }
@@ -91,7 +97,8 @@ pub fn list(from: usize, known: &Known, places: &HashMap<String, (String, &'stat
 
 /// One battery: what the window shows on its page. `sessions`: its own, the newest first. `with`: the current it was
 /// measured with.
-pub fn battery(b: &Battery, sessions: &[Session], with: Option<f64>, dates: Dates, now: f64) -> Value {
+pub fn battery(b: &Battery, sessions: &[Session], with: Option<f64>, known: &Known, now: f64) -> Value {
+    let dates = known.dates;
     let mut life: Vec<[i64; 2]> =
         sessions.iter().filter_map(|s| Some([(now - s.started).round() as i64, s.capacity?.round() as i64])).take(60).collect();
     life.reverse();
@@ -121,6 +128,9 @@ pub fn battery(b: &Battery, sessions: &[Session], with: Option<f64>, dates: Date
         let ma = |x: Option<i64>| x.map_or("automatic".into(), |x| format!("{x} mA"));
         let (charge, discharge) = settings(&b.model.size, &b.model.tech, b.model.rated);
         fact("For CYCLE", format!("ADJ-CHA {}, ADJ-DIS {}", ma(charge), ma(discharge)));
+    }
+    if let Some(d) = known.due.left(b, now) {
+        fact("Next CYCLE", if d > 0 { words(d) } else { format!("due, {}", words(d)) });
     }
     fact("Bought", b.bought.clone());
     fact("Used in", b.place.clone());
@@ -173,7 +183,10 @@ mod tests {
         let model = s.save_model(&model).unwrap();
         s.add(&model, 100, 1, false, "", &long, &long).unwrap();
         let all = s.batteries().unwrap();
+        let mut due = crate::due::Due::new(None, &[]);
+        due.set(&all[0].id, crate::work::now() - 100.5 * 86400.0);
         let known = Known {
+            due,
             capacities: HashMap::from([(all[0].id.clone(), 799.0)]),
             batteries: all.iter().map(|b| (b.id.clone(), b.clone())).collect(),
             ..Known::default()
@@ -191,6 +204,8 @@ mod tests {
         assert_eq!(seen.iter().map(|x| x["no"].as_i64().unwrap()).collect::<Vec<_>>(), (1..=100).collect::<Vec<_>>());
         assert_eq!((&seen[0]["health"], &seen[0]["color"], &seen[0]["holds"]), (&json!("79 %"), &json!("orange"), &json!("799 mAh")));
         assert_eq!((&seen[1]["in"], &seen[1]["ink"], &seen[1]["health"]), (&json!("slot 1, charging"), &json!("blue"), &Value::Null));
+        // how many days are left; nothing for the one that was never measured
+        assert_eq!((&seen[0]["left"], &seen[1]["left"]), (&json!(265), &Value::Null));
         // nonsense, and nothing
         assert_eq!(list(usize::MAX, &known, &places)["next"], Value::Null);
         assert_eq!(list(0, &Known::default(), &places), json!({ "from": 0, "next": null, "all": [] }));
@@ -214,7 +229,7 @@ mod tests {
             empty: false,
         };
         let sessions: Vec<Session> = (0..300).map(one).collect();
-        let v = battery(&all[0], &sessions, Some(0.25), Dates::Iso, 1e9);
+        let v = battery(&all[0], &sessions, Some(0.25), &known, 1e9);
         assert!(v.to_string().len() < 8000);
         assert_eq!((&v["health"], &v["word"], &v["holds"]), (&json!("70 %"), &json!("weak"), &json!("700 mAh")));
         let charges = v["charges"].as_array().unwrap();
@@ -224,7 +239,7 @@ mod tests {
         assert_eq!((&charges[0]["numbers"], &charges[0]["end"]), (&json!("in 1000 mAh, out 700 mAh"), &json!("finished")));
         assert!(v["facts"].to_string().contains("300+, 300.0 Ah altogether"));
         // never charged
-        let v = battery(&all[1], &[], None, Dates::Iso, 1e9);
+        let v = battery(&all[1], &[], None, &known, 1e9);
         assert_eq!((&v["health"], &v["charges"], &v["more"]), (&Value::Null, &json!([]), &json!(0)));
     }
 }

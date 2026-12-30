@@ -508,7 +508,8 @@ fn refresh(s: &Shared, store: &Store, known: &mut Known) {
     // first the version: what changes while this reads is read again the next time
     let version = s.version();
     if known.version != version
-        && let (Ok(b), Ok(sessions), Ok(dates)) = (store.batteries(), store.sessions(None), store.setting("dates"))
+        && let (Ok(b), Ok(sessions), Ok(dates), Ok(again)) =
+            (store.batteries(), store.sessions(None), store.setting("dates"), store.setting("again"))
     {
         let past = past(&sessions);
         *known = Known {
@@ -516,6 +517,7 @@ fn refresh(s: &Shared, store: &Store, known: &mut Known) {
             batteries: b.into_iter().map(|b| (b.id.clone(), b)).collect(),
             capacities: past.iter().map(|(id, all)| (id.clone(), all[0].mah)).collect(),
             past,
+            due: crate::due::Due::new(again.as_deref(), &sessions),
             dates: Dates::named(&dates.unwrap_or_default()),
         };
     }
@@ -537,7 +539,7 @@ fn battery(s: &Shared, id: &str, known: &mut Known) -> String {
     let one = known.batteries.get(id).and_then(|b| {
         let sessions = store.sessions(Some(id)).ok()?;
         let with = sessions.iter().find(|s| s.capacity.is_some()).and_then(|s| store.measured_with(&s.id).ok()?);
-        Some(phone::battery(b, &sessions, with, known.dates, now()))
+        Some(phone::battery(b, &sessions, with, known, now()))
     });
     format!("battery {}", one.unwrap_or(json!({})))
 }

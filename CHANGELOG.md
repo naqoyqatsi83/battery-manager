@@ -26,7 +26,8 @@ What is new for the people who use it. The files are on the
 
 - **Measure again:** a year after its last measurement a battery is due for a new CYCLE. The list has a column that says in how
   many days, "To measure" on the page Fleet and in the list finds them, and the charger says it when one is only charged. In
-  the settings it can be 6 months, 2 years or never. So far only in the window (#57)
+  the settings it can be 6 months, 2 years or never. The app shows it, too, as it is set on the computer, and can remind once a
+  month; that is off at first (#57)
 - **Phone, Settings:** a page of its own for the messages and the paired computers. The first page has more room for the charger.
   What was chosen before stays. "Last connected" is now the end of the connection, not its beginning (#57)
 - **Phone, buttons:** the same style everywhere, with gaps between them. The most important one of a page is blue

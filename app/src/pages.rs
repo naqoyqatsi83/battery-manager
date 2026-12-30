@@ -375,9 +375,8 @@ impl App {
                                 line(label(b));
                                 line(format!("label {} mAh", b.model.rated));
                                 let now = crate::work::now();
-                                let measures = matches!(cur.program.as_deref(), Some("Cycle" | "Alive"));
                                 // in the place of the old measurement: that is why, and nothing moves
-                                if !measures && self.data.due.now(b, now) {
+                                if self.data.due.missed(cur, b, now) {
                                     let age = self.data.due.age(b, now).unwrap_or_default();
                                     ui.add(egui::Label::new(RichText::new("CYCLE is due").small().strong().color(ORANGE)).truncate())
                                         .on_hover_text(format!(

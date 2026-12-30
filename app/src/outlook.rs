@@ -1,5 +1,6 @@
 //! What the batteries in the charger do and what comes next, in the same words for the window and for the phone.
 use crate::draw::{self, BLUE, Dates, GREEN, ORANGE, RED};
+use crate::due::Due;
 use battery_core::charger::{SLOTS, Slot, State, too_fast};
 use battery_core::store::{Battery, Session, Store, Warning, name_in_slot, warning};
 use eframe::egui::Color32;
@@ -204,6 +205,7 @@ pub struct Known {
     pub batteries: HashMap<String, Battery>,
     pub capacities: HashMap<String, f64>,
     pub past: Past,
+    pub due: Due,
     pub dates: Dates,
 }
 
@@ -224,7 +226,8 @@ pub fn for_phone(ago: Option<f64>, state: Option<&State>, open: &BTreeMap<String
         let (level, color, _, word) = look(s, b, measured, symbol);
         let (next, _) = outlook(s, b, measured, live.map_or(0.0, |l| l.amps), symbol);
         let label = b.map(|b| {
-            let before = before(s, &known.past, known.dates).map(|t| format!("; {t}")).unwrap_or_default();
+            let due = known.due.missed(s, b, crate::work::now()).then(|| "CYCLE is due".to_string());
+            let before = due.or_else(|| before(s, &known.past, known.dates)).map(|t| format!("; {t}")).unwrap_or_default();
             format!("{} mAh on the label{before}", b.model.rated)
         });
         let warn = b.and_then(|b| warning(name, b, chemistry)).or_else(|| {
@@ -418,6 +421,7 @@ mod tests {
                 // the first one is from the running charge
                 [(&*first, 200.0), ("old", 700.0)].map(|(s, mah)| Measured { session: s.into(), time: 0.0, mah }).into(),
             )]),
+            due: Due::default(),
             dates: Dates::Iso,
         };
         let v = for_phone(Some(1.2), Some(&now), s.open_sessions(), &known(&s));

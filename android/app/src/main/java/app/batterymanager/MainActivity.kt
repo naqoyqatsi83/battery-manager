@@ -149,8 +149,16 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); wished(intent) }
 
-    /** From the notification straight to the camera. */
-    private fun wished(i: Intent) { if (i.action == SCAN && link.paired) scan(true) }
+    /** From a notification straight to the camera, or to the batteries that should be measured. */
+    private fun wished(i: Intent) {
+        if (!link.paired) return
+        if (i.action == SCAN) scan(true)
+        if (i.action == DUE) {
+            // nothing may lie over the list
+            curves.close(); one.close(); sets.close(); settings.close()
+            list.open(Filter(active = true, measure = true)); fleet.run(false); opened()
+        }
+    }
 
     private fun allowNotices() {
         if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), NOTICES)
@@ -388,6 +396,7 @@ class MainActivity : ComponentActivity() {
 
     companion object {
         const val SCAN = "app.batterymanager.SCAN"
+        const val DUE = "app.batterymanager.DUE"
         private const val CAMERA = 1
         private const val LOCAL = 2
         private const val NOTICES = 3

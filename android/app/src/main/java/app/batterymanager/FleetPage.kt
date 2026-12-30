@@ -94,7 +94,11 @@ class FleetPage(
         )
         pair(
             number("Worn out", of(Health.WORN), "${Fleet.share(of(Health.WORN), f.measured)} of the measured", ink(Health.WORN), by(Health.WORN)),
-            number("To measure", of(Health.UNKNOWN), "${f.measured} of ${f.possible} are measured", grey, by(Health.UNKNOWN)),
+            number("To measure", of(Health.UNKNOWN) + f.again, when {
+                f.again == 0 -> "${f.measured} of ${f.possible} are measured"
+                of(Health.UNKNOWN) == 0 -> "measured long ago"
+                else -> "${of(Health.UNKNOWN)} new, ${f.again} again"
+            }, grey, Filter(active = true, measure = true)),
         )
         if (f.possible > 0) card("Health").apply {
             addView(Bar(Health.entries.map { of(it) to ink(it) }), LayoutParams(-1, px(20)).apply { topMargin = px(6); bottomMargin = px(6) })
