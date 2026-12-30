@@ -21,6 +21,20 @@ class WaitingTest {
         assertNull(Waiting.invitation("BMP1." + "!".repeat(43)))
     }
 
+    @Test fun whenAComputerWasHere() {
+        var store = ""
+        val c = Computers({ store }, { store = it })
+        c.add(ByteArray(32) { 1 }); c.add(ByteArray(32) { 2 })
+        val (a, b) = c.all().map { it.id }
+        c.met(a, "One", 100)
+        c.left(a, 900)
+        assertEquals(listOf("One" to 900L, "" to 0L), c.all().map { it.name to it.seen })
+        // removed while it was connected: it doesn't come back
+        c.remove(a)
+        c.left(a, 950)
+        assertEquals(listOf(b), c.all().map { it.id })
+    }
+
     @Test fun severalComputers() {
         var store = ""
         val c = Computers({ store }, { store = it })

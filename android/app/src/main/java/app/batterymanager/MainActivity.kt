@@ -12,7 +12,6 @@ import android.graphics.Paint
 import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
-import android.text.format.DateUtils
 import android.util.Size
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
@@ -20,7 +19,6 @@ import android.view.View
 import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.widget.Button
-import android.widget.CheckBox
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -47,8 +45,11 @@ class MainActivity : ComponentActivity() {
     private lateinit var list: BatteriesPage
     private lateinit var one: BatteryPage
     private lateinit var fleet: FleetPage
+    private lateinit var sets: SetPage
+    private lateinit var settings: SettingsPage
     private lateinit var drawer: Button
     private lateinit var together: Button
+    private lateinit var choices: Button
     private lateinit var pair: Button
     private lateinit var charger: Button
     private lateinit var done: Button
@@ -58,11 +59,6 @@ class MainActivity : ComponentActivity() {
     private lateinit var scanner: FrameLayout
     private lateinit var preview: PreviewView
     private lateinit var hint: TextView
-    private lateinit var background: CheckBox
-    private lateinit var each: CheckBox
-    private lateinit var steps: CheckBox
-    private lateinit var full: CheckBox
-    private lateinit var sound: CheckBox
     private lateinit var light: Button
     private var lit = false
     private val link by lazy { Link.get(this) }
@@ -89,22 +85,13 @@ class MainActivity : ComponentActivity() {
         big = text(30f).also(box::addView)
         detail = text(18f).also(box::addView)
         inside = ChargerView(this) { curves.open(it); opened() }.also { box.addView(it, LinearLayout.LayoutParams(-1, -2)) }
-        fun button(size: Float, action: () -> Unit) = Button(this).apply { isAllCaps = false; textSize = size; setPadding(2 * space, space, 2 * space, space); setOnClickListener { action() } }
-        charger = button(22f) { scan(true) }.apply { text = "Scan the charger" }
-        pair = button(16f) { if (link.paired) computers() else scan(false) }
-        drawer = button(16f) { list.open(); opened() }.apply { text = "Batteries" }
-        together = button(16f) { fleet.open(); opened() }.apply { text = "Fleet" }
-        // three of them have to fit next to each other
-        listOf(drawer, together, pair).forEach { it.setPadding(space, space, space, space) }
-        box.addView(LinearLayout(this).apply { gravity = Gravity.CENTER; addView(drawer); addView(together); addView(pair) }, LinearLayout.LayoutParams(-2, -2).apply { topMargin = space })
-        val choices = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        fun choice(name: String, action: (Boolean) -> Unit) = CheckBox(this).apply { text = name; textSize = 16f; setOnClickListener { action(isChecked) } }.also(choices::addView)
-        background = choice("Tell me what happens in the charger") { link.background = it; if (it) allowNotices(); Listener.follow(this); show() }
-        each = choice("About every finished battery") { link.each = it }
-        steps = choice("About every step of a program, too") { link.steps = it; show() }
-        full = choice("When one should be full but is still charging") { link.full = it }
-        sound = choice("With sound when finished") { link.sound = it }
-        box.addView(choices, LinearLayout.LayoutParams(-2, -2).apply { topMargin = space; bottomMargin = space })
+        charger = Push(this, "Scan the charger", Push.Kind.MAIN, 20f) { scan(true) }
+        pair = Push(this, "Pair with a computer", Push.Kind.MAIN, 20f) { scan(false) }
+        drawer = Push(this, "Batteries") { list.open(); opened() }
+        together = Push(this, "Fleet") { fleet.open(); opened() }
+        choices = Push(this, "Settings") { settings.open(); opened() }
+        box.addView(Push.row(this, drawer, together, choices), LinearLayout.LayoutParams(-1, -2).apply { topMargin = space; bottomMargin = space / 2 })
+        box.addView(pair, LinearLayout.LayoutParams(-2, -2).apply { bottomMargin = space })
 
         preview = PreviewView(this)
         hint = text(18f).apply { setBackgroundColor(0xB0000000.toInt()); setTextColor(0xFFFFFFFF.toInt()) }
@@ -115,18 +102,18 @@ class MainActivity : ComponentActivity() {
             setBackgroundColor(0xFF000000.toInt())
             addView(preview)
             marks = Marks(context).also { addView(it, FrameLayout.LayoutParams(-1, -1)) }
-            done = button(22f, ::keep)
+            done = Push(context, "", Push.Kind.MAIN, 20f, ::keep)
             addView(LinearLayout(context).apply {
                 orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
-                other = button(16f) {
+                other = Push(context, "Other way round", Push.Kind.OVER) {
                     scan.turn()
                     seen(scan.live, scan.best, scan.unsure)
-                }.apply { text = "Other way round" }
+                }
                 addView(done, LinearLayout.LayoutParams(-2, -2).apply { bottomMargin = space / 2 })
                 addView(other, LinearLayout.LayoutParams(-2, -2).apply { bottomMargin = space })
                 addView(hint, LinearLayout.LayoutParams(-1, -2))
             }, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
-            light = button(16f) { shine(!lit) }
+            light = Push(context, "Light on", Push.Kind.OVER) { shine(!lit) }
             if (!packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_FLASH)) light.visibility = View.GONE
             addView(light, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.END).apply { setMargins(space, space, space, space) })
         }
@@ -139,12 +126,14 @@ class MainActivity : ComponentActivity() {
             addView(charger, LinearLayout.LayoutParams(-2, -2).apply { gravity = Gravity.CENTER_HORIZONTAL; topMargin = space / 2; bottomMargin = space / 2 })
             addView(version, LinearLayout.LayoutParams(-1, -2))
         }
-        list = BatteriesPage(this, link.batteries, link::list, { one.open(it); opened() }, { scan(true, true) }, ::goBack)
+        list = BatteriesPage(this, link.batteries, link::list, { one.open(it); opened() }, { sets.open(); opened() }, { scan(true, true) }, ::goBack)
+        sets = SetPage(this, link.batteries, { one.open(it); opened() }, ::goBack)
         fleet = FleetPage(this, link.batteries, link::list, { list.shown }, { list.open(it); fleet.run(false); opened() }, { one.open(it); opened() }, ::goBack)
         one = BatteryPage(this, link::battery, { d, c -> curves.open(d, c); opened() }, ::goBack)
         curves = CurvePage(this, link::curve, ::goBack)
+        settings = SettingsPage(this, link, { if (it) allowNotices(); Listener.follow(this) }, ::remove, { scan(false) }, ::goBack)
         setContentView(FrameLayout(this).apply {
-            listOf(page, fleet, list, one, curves).forEach { addView(it, FrameLayout.LayoutParams(-1, -1)) }
+            listOf(page, fleet, list, sets, one, curves, settings).forEach { addView(it, FrameLayout.LayoutParams(-1, -1)) }
             addView(scanner)
             setOnApplyWindowInsetsListener { v, i -> i.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.ime()).let { v.setPadding(it.left, it.top, it.right, it.bottom) }; i }
         })
@@ -170,13 +159,15 @@ class MainActivity : ComponentActivity() {
     private val back = object : OnBackPressedCallback(false) { override fun handleOnBackPressed() = goBack() }
 
     /** Is something over the first page? Then the back button closes that and not the app. */
-    private fun opened() { back.isEnabled = scanner.visibility == View.VISIBLE || curves.what != null || one.id != null || list.shown || fleet.shown }
+    private fun opened() { back.isEnabled = scanner.visibility == View.VISIBLE || curves.what != null || one.id != null || sets.shown || list.shown || fleet.shown || settings.shown }
 
     private fun goBack() {
         when {
             scanner.visibility == View.VISIBLE -> scanned()
+            settings.shown -> settings.close()
             curves.what != null -> curves.close()
             one.id != null -> one.close()
+            sets.shown -> sets.close()
             // the page Fleet can be behind the list: it goes on there
             list.shown -> { list.close(); fleet.run(true) }
             else -> fleet.close()
@@ -187,7 +178,7 @@ class MainActivity : ComponentActivity() {
     private fun answer(word: String, text: String) = when (word) {
         "curve" -> curves.got(text)
         "battery" -> one.got(text)
-        else -> { list.show(); fleet.show() }
+        else -> { list.show(); fleet.show(); sets.show() }
     }
 
     override fun onStart() {
@@ -227,7 +218,7 @@ class MainActivity : ComponentActivity() {
             link.problem != null -> link.problem
             !paired -> "Pair the phone with the battery manager on your computer. Its window shows a code for this."
             link.computer != null -> link.computer
-            link.stranger -> "A computer that isn't paired tried to connect. Pair with it if it is yours."
+            link.stranger -> "A computer that isn't paired tried to connect. If it is yours, pair with it in the settings."
             link.vpn -> "A VPN is on. If the computer doesn't find the phone, switch it off for a moment."
             else -> "It connects by itself when it is on and in the same network."
         }
@@ -235,26 +226,19 @@ class MainActivity : ComponentActivity() {
         together.visibility = drawer.visibility
         list.connected(link.computer != null)
         fleet.connected(link.computer != null)
+        sets.connected(link.computer != null)
         charger.visibility = if (paired) View.VISIBLE else View.GONE
-        background.visibility = charger.visibility
-        background.isChecked = link.background
-        each.visibility = if (paired && link.background) View.VISIBLE else View.GONE
-        // finished is the last step
-        each.isChecked = link.each || link.steps
-        each.isEnabled = !link.steps
-        steps.visibility = each.visibility
-        steps.isChecked = link.steps
-        full.visibility = each.visibility
-        full.isChecked = link.full
-        sound.visibility = each.visibility
-        sound.isChecked = link.sound
+        choices.visibility = charger.visibility
+        pair.visibility = if (paired) View.GONE else View.VISIBLE
+        // the last computer was removed: the first page tells how to go on
+        if (!paired) { settings.close(); opened() }
+        settings.show()
         val n = link.notes.waiting()
         if (paired && n > 0) detail.append("\n\n${if (n == 1) "1 scan waits" else "$n scans wait"} for the computer")
         if (paired && link.problem == null) {
             link.older.forEach { detail.append("\n\n$it is older than this app. Update it there when nothing is charging.") }
             if (link.old) detail.append("\n\nThis app is older than the program on the computer. Update the app, or some things are missing here.")
         }
-        pair.text = if (paired) "Computers" else "Pair with a computer"
         showCharger()
     }
 
@@ -267,22 +251,11 @@ class MainActivity : ComponentActivity() {
         detail.textSize = if (now == null) 18f else 14f
     }
 
-    /** The paired ones: a tap on one removes it. */
-    private fun computers() {
-        val all = link.computers.all()
-        val names = all.map {
-            val name = it.name.ifEmpty { "New computer" }
-            if (it.seen == 0L) "$name\nnot connected yet"
-            else "$name\nlast connected ${DateUtils.getRelativeTimeSpanString(it.seen * 1000, System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS)}"
-        }
-        AlertDialog.Builder(this).setTitle("Paired computers. Tap one to remove it")
-            .setItems(names.toTypedArray()) { _, i ->
-                AlertDialog.Builder(this).setTitle("Remove this computer?").setMessage("${names[i]}\n\nTo use it again, pair with it again.")
-                    .setPositiveButton("Remove") { _, _ -> link.remove(all[i].id); Listener.follow(this); show() }
-                    .setNegativeButton("Cancel", null).show()
-            }
-            .setPositiveButton("Pair with another") { _, _ -> scan(false) }
-            .setNegativeButton("Close", null).show()
+    /** Not without asking: to use it again, somebody has to go to the computer. */
+    private fun remove(one: Computers.One) {
+        AlertDialog.Builder(this).setTitle("Remove this computer?").setMessage("${SettingsPage.name(one)}\n\nTo use it again, pair with it again.")
+            .setPositiveButton("Remove") { _, _ -> link.remove(one.id); Listener.follow(this); show() }
+            .setNegativeButton("Cancel", null).show()
     }
 
     // ---- the camera: the computer's QR code, or the stickers ----
@@ -335,6 +308,8 @@ class MainActivity : ComponentActivity() {
         if (scanner.visibility != View.VISIBLE) return          // a second picture of the same code
         link.pair(key)
         preview.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
+        // the first page tells whether it connects
+        settings.close()
         scanned(); show()
         if (link.background) { allowNotices(); Listener.follow(this) }
     }

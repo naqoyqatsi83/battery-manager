@@ -67,7 +67,7 @@ again.
 
 **Phone:** install the app, then *Settings > Pair a phone* and scan the code. The computer connects to the phone and never the
 other way round, so no firewall needs an exception. Both must be in the same network. A phone can be paired with several
-computers, or with both systems of one: *Computers* in the app shows them.
+computers, or with both systems of one: *Settings* in the app shows them.
 
 ## Good to know
 

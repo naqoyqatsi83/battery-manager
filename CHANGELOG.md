@@ -13,7 +13,7 @@ What is new for the people who use it. The files are on the
 - **Phone, Fleet:** the same in the app, a bit simpler. Without the computer it shows the last list
 - **Batteries, Find a set:** for a device that needs several batteries. Say which size and how many, and it suggests those that
   hold about the same, in mAh and not in percent of the label, the same type first. "Take them" says at once what they are used
-  in. So far only in the window (#52)
+  in. The app has it, too, but there it only suggests them (#52)
 - **Batteries, more filters:** by health, also those that aren't measured yet, and without the retired ones. In the window and in
   the app (#51)
 
@@ -24,6 +24,9 @@ What is new for the people who use it. The files are on the
 
 ### Changed
 
+- **Phone, Settings:** a page of its own for the messages and the paired computers. The first page has more room for the charger.
+  What was chosen before stays. "Last connected" is now the end of the connection, not its beginning (#57)
+- **Phone, buttons:** the same style everywhere, with gaps between them. The most important one of a page is blue
 - **Batteries and History:** only the list scrolls. The search, the filters and the titles of the columns stay where they are
 - **Linux, updates:** an update closes the window and starts the recorder again, like on Windows. Before, the old program ran on
   until the next login or until the window was closed. A form that is only half filled in is lost, so save it before (#49)

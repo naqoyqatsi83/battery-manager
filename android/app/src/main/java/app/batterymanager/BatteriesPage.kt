@@ -21,7 +21,7 @@ import android.widget.TextView
 
 /** All batteries, to look for one. `ask`: for a new list; the text is what is wrong, or null. */
 @SuppressLint("SetTextI18n", "ViewConstructor")
-class BatteriesPage(context: Context, private val batteries: Batteries, private val ask: () -> String?, private val choose: (Battery) -> Unit, scan: () -> Unit, leave: () -> Unit) : Page(context) {
+class BatteriesPage(context: Context, private val batteries: Batteries, private val ask: () -> String?, private val choose: (Battery) -> Unit, set: () -> Unit, scan: () -> Unit, leave: () -> Unit) : Page(context) {
     private val find = EditText(context).apply { hint = "Find: number, vendor, torch ..."; textSize = 16f; isSingleLine = true; inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS }
     private val state = text(14f)
     private val plain = state.currentTextColor
@@ -57,7 +57,7 @@ class BatteriesPage(context: Context, private val batteries: Batteries, private 
             addView(every)
         })
         addView(list.apply { adapter = rows; setOnItemClickListener { _, _, i, _ -> hideKeys(); seen.getOrNull(i)?.let(choose) } }, LayoutParams(-1, 0, 1f))
-        addView(buttons(button("Back", leave), button("Scan a sticker") { hideKeys(); scan() }), LayoutParams(-1, -2))
+        addView(buttons(button("Back", leave), button("Find a set") { hideKeys(); set() }, first("Scan a sticker") { hideKeys(); scan() }), LayoutParams(-1, -2))
         find.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
             override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
@@ -81,19 +81,8 @@ class BatteriesPage(context: Context, private val batteries: Batteries, private 
 
     private fun pick(f: Filter) { filter = f; list.setSelection(0); show() }
 
-    private fun chip(name: String, on: Boolean, action: (View) -> Unit) {
-        val blue = context.getColor(R.color.blue)
-        val c = text(14f).apply {
-            text = name
-            setPadding(px(14), px(9), px(14), px(9))
-            setTextColor(if (on) blue else plain)
-            if (on) typeface = Typeface.DEFAULT_BOLD
-            background = surface(if (on) faded(blue, 45) else 0, plain, 18, if (on) blue else faded(plain, 90))
-            isSelected = on
-            setOnClickListener(action)
-        }
-        chips.addView(c, LayoutParams(-2, -2).apply { marginStart = px(4); marginEnd = px(4) })
-    }
+    private fun chip(name: String, on: Boolean, action: (View) -> Unit) =
+        chips.addView(chip(name, on, plain, action), LayoutParams(-2, -2).apply { marginStart = px(4); marginEnd = px(4) })
 
     /** One of many: a menu. Not if there is nothing to choose. */
     private fun menu(every: String, values: List<String>, chosen: String?, pick: (String?) -> Unit) {
