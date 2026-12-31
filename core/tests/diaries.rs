@@ -107,6 +107,15 @@ fn blocks_recorded_ten_times_too_high() {
     for _ in 0..3 {
         block_is_right(&Store::open(&file).unwrap(), &ids);
     }
+    // The other computer got the new version in the middle of the charge, and the old one here took over both parts. Between
+    // them, and at the end, are points without a current.
+    let db = rusqlite::Connection::open(&file).unwrap();
+    let part = "UPDATE sample SET a=a*10, charged=charged*10, discharged=discharged*10 WHERE session=? AND t<1300";
+    assert!(db.execute(part, [&ids[0]]).unwrap() > 3);
+    drop(db);
+    for _ in 0..3 {
+        block_is_right(&Store::open(&file).unwrap(), &ids);
+    }
     // what a new version has written arrives as it is
     let mut b = new();
     exchange(&mut b, &f.0).unwrap();

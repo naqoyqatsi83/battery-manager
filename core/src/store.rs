@@ -21,6 +21,8 @@ pub const TECHS: [&str; 5] = ["NiMH", "NiMH LSD", "NiCd", "NiZn", "Li-ion"];
 
 /// Seconds between samples at most, and at least one this often, also when nothing changes.
 const EVERY: f64 = 5.0;
+/// No 9 V block gets as much current as this, in A: more was read with the wrong scale.
+const COARSE: f64 = 0.1;
 const AT_LEAST: f64 = 60.0;
 /// Nothing heard for longer than this: somebody could have changed the battery.
 const PAUSE: f64 = 15.0;
@@ -253,14 +255,33 @@ impl Store {
     /// Charges of 9 V blocks that were recorded by a version up to 0.7.0: it took their current and amounts for ten times as
     /// much. The charger gives a block at most 32 mA, so they can't be mistaken for right ones.
     fn coarse(&self) -> Result<Vec<String>> {
-        let sql = "SELECT id FROM session s WHERE slot>='A' AND EXISTS (SELECT 1 FROM sample WHERE session=s.id AND a>0.1)";
-        self.query(sql, [], |r| r.get(0))
+        let sql = "SELECT id FROM session s WHERE slot>='A' AND EXISTS (SELECT 1 FROM sample WHERE session=s.id AND a>?)";
+        self.query(sql, [COARSE], |r| r.get(0))
     }
 
     fn correct_blocks(&mut self) -> Result<()> {
         for id in self.coarse()? {
-            self.db.execute("UPDATE session SET charged=charged/10, discharged=discharged/10, capacity=capacity/10 WHERE id=?", [&id])?;
-            self.db.execute("UPDATE sample SET a=a/10, charged=charged/10, discharged=discharged/10 WHERE session=?", [&id])?;
+            // Not all of a charge has to be wrong: another computer could have been updated in the middle of it, and an old version
+            // here took over its records as they were. A point without a current is like the one before it.
+            let points: Vec<(f64, f64)> =
+                self.query("SELECT t, a FROM sample WHERE session=? ORDER BY t", [&id], |r| Ok((r.get(0)?, r.get(1)?)))?;
+            let mut wrong = points.iter().find(|p| p.1 > 0.0).is_some_and(|p| p.1 > COARSE);
+            for (t, a) in points {
+                if a > 0.0 {
+                    wrong = a > COARSE;
+                }
+                if wrong {
+                    self.db.execute(
+                        "UPDATE sample SET a=a/10, charged=charged/10, discharged=discharged/10 WHERE session=? AND t=?",
+                        params![id, t],
+                    )?;
+                }
+            }
+            // its own numbers came with the last point
+            if wrong {
+                let sql = "UPDATE session SET charged=charged/10, discharged=discharged/10, capacity=capacity/10 WHERE id=?";
+                self.db.execute(sql, [&id])?;
+            }
         }
         Ok(())
     }
