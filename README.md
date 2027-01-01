@@ -71,8 +71,8 @@ later, the window offers the same. Should Windows Update not have it: the "CP210
 
 A small recorder runs in the background from then on, also while the window is closed. *Settings > Recording* shows it.
 
-**Updates:** install the new version over the old one. That closes the window and starts the recorder again; then open the window
-again.
+**Updates:** install the new version over the old one. It starts the recorder again. On Windows open the window again after that; on
+Linux it comes back by itself if it was open.
 
 **Phone:** install the app, then *Settings > Pair a phone* and scan the code. The computer connects to the phone and never the
 other way round, so no firewall needs an exception. Both must be in the same network. A phone can be paired with several
@@ -86,7 +86,8 @@ computers, or with both systems of one: *Settings* in the app shows them.
 - **Stickers:** *Batteries > Stickers* makes a sheet to print, as a PDF. They go on the side that faces up
   in the charger, with the **+** towards the plus pole, on 9 V blocks away from the contacts: the app takes the order of the
   slots from that, however the phone is held. They are Data Matrix codes that contain only the number, 1 to
-  9999. Plastic labels last; paper needs clear tape over it.
+  9999. Stickers from a label printer work, too, as Data Matrix, QR or micro QR: only the number in the code, turned
+  so that the right edge of the code points to the plus pole. Plastic labels last; paper needs clear tape over it.
 - The warnings only know what you entered. A Li-ion battery without a number is not recognised: always look at the print.
 - The charger falls asleep about a minute after everything is finished.
 
