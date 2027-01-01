@@ -23,6 +23,12 @@ key=$(head -c 32 /dev/urandom | base64 | tr -d '\n')
 echo "<?xml version='1.0' encoding='utf-8' standalone='yes' ?><map><string name=\"computers\">$key 0 </string></map>" |
   adb -s "$phone" shell "run-as $app sh -c 'mkdir -p shared_prefs && cat > shared_prefs/computer.xml'"
 
+# sometimes the emulator starts with a bar at the top that cuts the clock in half. Turned once, it measures again
+sh cmd window user-rotation lock 1
+sleep 2
+sh cmd window user-rotation lock 0
+sleep 2
+
 # a dark screen in English with a tidy top: full, and nobody has written. The right time, because the app says when something is ready
 sh cmd uimode night yes >/dev/null
 sh cmd locale set-app-locales $app --locales en-GB
