@@ -118,7 +118,7 @@ class ChargerView(context: Context, private val open: (Slot) -> Unit) : LinearLa
         fun show(what: String, percent: Int, ink: Int) { size = what; level = percent; fill.color = ink; invalidate() }
 
         override fun onDraw(canvas: Canvas) {
-            val (wide, high) = when (size) { "AAA" -> 18 to 64; "C" -> 35 to 72; "D" -> 43 to 78; "9V" -> 34 to 63; else -> 24 to 73 }
+            val (wide, high) = when (size) { "AAA" -> 18 to 60; "C" -> 35 to 67; "D" -> 43 to 78; "9V" -> 34 to 63; else -> 23 to 67 }
             val w = wide * dp; val h = high * dp; val top = 5 * dp
             canvas.translate((width - w) / 2, (height - h) / 2)
             // a 9 V block has both poles at the top

@@ -14,6 +14,11 @@ What is new for the people who use it. The files are on the
 
 - **Curves:** the voltage has the colors of what happens, too: blue while charging, orange while discharging, and green when the
   battery is ready. After the end one sees how it settles, and whether a battery loses its charge
+- **Sizes of the batteries:** in the window and the app, C, AA and AAA are drawn shorter, so that a D is clearly the largest
+
+### Fixed
+
+- **The tick on a full AAA** was wider than the battery
 
 ## 0.9.0 - 2027-01-01
 
