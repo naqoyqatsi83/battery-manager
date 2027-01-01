@@ -976,8 +976,9 @@ fn nothing_is_filled_where_nobody_listened() {
     if let Ok(dir) = std::env::var("SHOTS") {
         picture.save(format!("{dir}/gap.png")).expect("saved");
     }
-    // the lines and the marks are blue, but no column of the picture is blue for long, except where the current jumps
-    let blue = |x: u32, y: u32| picture.get_pixel(x, y).0[..3].iter().zip(draw::BLUE.to_array()).all(|(a, b)| a.abs_diff(b) < 12);
+    // the lines and the marks are blue or green, but no column of the picture is blue for long, except where the current jumps
+    let like = |x, y, c: egui::Color32| picture.get_pixel(x, y).0[..3].iter().zip(c.to_array()).all(|(a, b)| a.abs_diff(b) < 12);
+    let blue = |x: u32, y: u32| like(x, y, draw::BLUE) || like(x, y, draw::GREEN);
     let long = (0..picture.width()).filter(|x| (0..picture.height()).filter(|y| blue(*x, *y)).count() > 40).count();
     assert!(long < 12, "{long} columns are filled");
 }
