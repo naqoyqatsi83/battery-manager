@@ -32,9 +32,10 @@ object Notices {
         ))
     }
 
-    private fun open(c: Context, action: String) = PendingIntent.getActivity(
-        c, 0,
-        Intent(c, MainActivity::class.java).setAction(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+    /** `no`: a battery. Every one needs a number of its own here, or the last one would count for all. */
+    private fun open(c: Context, action: String, no: Int = 0) = PendingIntent.getActivity(
+        c, no,
+        Intent(c, MainActivity::class.java).setAction(action).putExtra(MainActivity.NUMBER, no).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
         PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
     )
 
@@ -72,7 +73,7 @@ object Notices {
         // the steps before are over
         news.forEach { manager(c).cancel(it.first, STEP) }
         val title = if (texts.size == 1) "A battery is finished" else "${texts.size} batteries are finished"
-        manager(c).notify("${System.currentTimeMillis()}", READY, build(c, channel(sound), title, texts.joinToString("\n"), false).build())
+        manager(c).notify("${System.currentTimeMillis()}", READY, build(c, channel(sound), title, texts.joinToString("\n"), false).about(c, texts.singleOrNull()).build())
     }
 
     /** From "<charge>:<step>" and the text. One for every battery: its next step replaces the last one, and buzzes again. */
@@ -82,7 +83,12 @@ object Notices {
     fun full(c: Context, news: List<Pair<String, String>>) = each(c, "full-loud", news)
 
     private fun each(c: Context, channel: String, news: List<Pair<String, String>>) =
-        news.forEach { (key, text) -> parts(text).let { (title, what) -> manager(c).notify(key.substringBefore(':'), STEP, build(c, channel, title, what, false).build()) } }
+        news.forEach { (key, text) -> parts(text).let { (title, what) -> manager(c).notify(key.substringBefore(':'), STEP, build(c, channel, title, what, false).about(c, text).build()) } }
+
+    /** A tap opens the battery that it is about. */
+    private fun Notification.Builder.about(c: Context, text: String?) = apply { text?.let(::number)?.let { setContentIntent(open(c, MainActivity.BATTERY, it)) } }
+
+    fun number(text: String) = Regex("^Battery (\\d+) ").find(text)?.groupValues?.get(1)?.toIntOrNull()
 
     /** "Battery 15 in slot 1" and "Is charged, ...". */
     fun parts(text: String): Pair<String, String> {

@@ -68,6 +68,7 @@ class WaitingTest {
     @Test fun titlesOfSteps() {
         assertEquals("Battery 15 in slot 1" to "Is charged, now it is being discharged", Notices.parts("Battery 15 in slot 1 is charged, now it is being discharged"))
         assertEquals("The battery in slot A" to "Had 12 mAh left, now it is being charged", Notices.parts("The battery in slot A had 12 mAh left, now it is being charged"))
+        assertEquals(listOf(15, null, null), listOf("Battery 15 in slot 1 is charged", "The battery in slot A is charged", "something else").map(Notices::number))
         assertEquals("In the charger" to "something from a later version", Notices.parts("something from a later version"))
     }
 
