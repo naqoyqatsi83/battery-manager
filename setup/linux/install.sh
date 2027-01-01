@@ -12,8 +12,17 @@ sed "s#^Exec=.*#Exec=\"$HOME/.local/bin/battery-manager\"#" setup/linux/battery-
 "$HOME/.local/bin/battery-manager" --at-login
 # an open window is still the old program, and so is a recorder that it has started
 bin=$(readlink -f "$HOME/.local/bin/battery-manager")
+window=
 for p in /proc/[0-9]*; do
-  if [ "$(readlink "$p/exe" 2>/dev/null)" = "$bin (deleted)" ]; then kill "${p#/proc/}" 2>/dev/null || true; fi
+  if [ "$(readlink "$p/exe" 2>/dev/null)" = "$bin (deleted)" ]; then
+    # the window is the one without arguments
+    [ "$(tr '\0' '\n' <"$p/cmdline" 2>/dev/null | wc -l)" != 1 ] || window=yes
+    kill "${p#/proc/}" 2>/dev/null || true
+  fi
 done
 systemctl --user restart battery-recorder
-echo "installed; the recorder runs. If the window was open, open it again."
+echo "installed; the recorder runs."
+# by the user's systemd: it knows the screen, and the window stays when this terminal closes
+if [ -n "$window" ]; then
+  systemd-run --user --collect --quiet "$bin" || echo "The window was open. Please open it again."
+fi
