@@ -1,7 +1,7 @@
 #!/bin/sh
 # The pictures of the app for the README: the real app in an emulator, connected with the demo and its made-up batteries.
 #   emulator -avd <name>                                then, with its name from "adb devices":
-#   sh tools/phone-pictures.sh emulator-5554 <folder>   charger.png, battery.png, curves.png, fleet.png
+#   sh tools/phone-pictures.sh emulator-5554 <folder>   charger.png, battery.png, curves.png, set.png, fleet.png
 # It replaces the app and its data there, so it only takes an emulator and never a phone.
 set -eu
 cd "$(dirname "$0")/.."
@@ -22,6 +22,12 @@ sh pm grant $app android.permission.POST_NOTIFICATIONS
 key=$(head -c 32 /dev/urandom | base64 | tr -d '\n')
 echo "<?xml version='1.0' encoding='utf-8' standalone='yes' ?><map><string name=\"computers\">$key 0 </string></map>" |
   adb -s "$phone" shell "run-as $app sh -c 'mkdir -p shared_prefs && cat > shared_prefs/computer.xml'"
+
+# sometimes the emulator starts with a bar at the top that cuts the clock in half. Turned once, it measures again
+sh cmd window user-rotation lock 1
+sleep 2
+sh cmd window user-rotation lock 0
+sleep 2
 
 # a dark screen in English with a tidy top: full, and nobody has written. The right time, because the app says when something is ready
 sh cmd uimode night yes >/dev/null
@@ -65,7 +71,14 @@ where "Charges" >/dev/null
 picture battery
 tap Back
 # the buttons are below the batteries
+sleep 1
 sh input swipe 500 1500 500 500
 tap Fleet
 where Health >/dev/null
 picture fleet
+tap Back
+tap Batteries
+where "12 batteries" >/dev/null
+tap "Find a set"
+where "Take them" >/dev/null
+picture set

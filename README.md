@@ -27,7 +27,8 @@ good.
 - **Batteries that fit together:** say that you need three AA, and it suggests a set that holds about the same
 - **No typing:** small stickers on the batteries, one look with the phone's camera, and it knows which one is in which slot.
   The phone asks by itself when something new is in the charger, and tells when the batteries are finished
-- **The charger on the phone:** the app shows live what is in the charger, how far it is, and when it is ready
+- **The charger on the phone:** the app shows live what is in the charger, how far it is, and when it is ready. Next to the torch
+  with the phone in your hand, it also takes down what the batteries are used in
 - **Warnings** for Li-ion batteries in the charger, a wrong NiZn setting, and charging that is too fast for the battery
 - **Made for testing, too:** a charge that was only a try can be removed from the history, and put back
 - **Lists your way:** sorted by any column, with dates in the format you like, and back and forward with the mouse
@@ -43,13 +44,14 @@ good.
 
 ![All batteries together](docs/fleet.png)
 
-**On the phone:** what is in the charger, its curves, one battery, and all of them together
+**On the phone:** what is in the charger, its curves, one battery, a set that fits together, and all of them
 
 <p align="center">
-  <img src="docs/phone-charger.png" width="24%" alt="App: what is in the charger">
-  <img src="docs/phone-curves.png" width="24%" alt="App: the curves of a battery in the charger">
-  <img src="docs/phone-battery.png" width="24%" alt="App: one battery and its charges">
-  <img src="docs/phone-fleet.png" width="24%" alt="App: all batteries together">
+  <img src="docs/phone-charger.png" width="19%" alt="App: what is in the charger">
+  <img src="docs/phone-curves.png" width="19%" alt="App: the curves of a battery in the charger">
+  <img src="docs/phone-battery.png" width="19%" alt="App: one battery and its charges">
+  <img src="docs/phone-set.png" width="19%" alt="App: batteries that fit together">
+  <img src="docs/phone-fleet.png" width="19%" alt="App: all batteries together">
 </p>
 
 *The batteries in the pictures are made up. `battery-manager --demo` shows the same.*
