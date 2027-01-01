@@ -248,6 +248,7 @@ pub fn for_phone(ago: Option<f64>, state: Option<&State>, open: &BTreeMap<String
             "charge": s.id,
             "no": b.map(|b| b.no),
             "name": b.map(|b| short(&crate::pages::label(b))),
+            "size": b.map(|b| &b.model.size),
             "place": b.map(|b| short(&b.place)).filter(|p| !p.is_empty()),
             "label": label,
             "level": (level * 100.0).round(),
@@ -442,6 +443,7 @@ mod tests {
         assert_eq!((&a["mah"], &a["volts"], &a["time"], &a["program"]), (&json!(50.0), &json!("1.25"), &json!("1:00 h"), &json!("Cycle")));
         assert!(a["next"].as_str().unwrap().starts_with("empty about "));
         assert_eq!(a["label"], json!(format!("950 mAh on the label; held 700 mAh, {}", Dates::Iso.day(0.0))));
+        assert_eq!((&a["size"], &b["size"]), (&json!("AAA"), &Value::Null));
         assert_eq!((&a["id"], &a["charge"], &a["tip"]), (&json!(battery.id), &json!(first), &Value::Null));
         // 1 A is much for such a small one
         let hot = state(&[("1", true, "Cycle", "Charging", 60, 1.25, 1.0, 100.0, 50.0)]);

@@ -16,7 +16,8 @@ What is new for the people who use it. The files are on the
   in. The app has it, too, but there it only suggests them (#52)
 - **Phone, from one page to the next:** the curves of a battery in the charger have "All about it", like in the window. The page of
   a battery says when it is in the charger, and a tap shows the live curves. A message about one battery opens that battery
-- **Phone, charger:** says why charging is too fast, and which current is gentler
+- **Phone, charger:** says why charging is too fast, and which current is gentler. The batteries have their real shapes, like in
+  the window
 - **Batteries, more filters:** by health, also those that aren't measured yet, and without the retired ones. In the window and in
   the app (#51)
 

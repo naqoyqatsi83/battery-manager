@@ -16,6 +16,8 @@ class Slot(j: JSONObject) {
     val no = if (j.isNull("no")) null else j.optInt("no")
     val name = j.text("name")
     val place = j.text("place")
+    /** What to draw. Versions before don't say it, and nobody may know the battery: then what fits into the slot. */
+    val size = j.text("size").ifEmpty { if (slot >= "A") "9V" else "AA" }
     /** "950 mAh on the label; held 717 mAh, 26 Dec 2026". Versions before don't say it. */
     val label = j.text("label")
     /** How full, 0 to 100. */

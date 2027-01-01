@@ -71,7 +71,7 @@ class ChargerView(context: Context, private val open: (Slot) -> Unit) : LinearLa
             val touch = context.obtainStyledAttributes(intArrayOf(android.R.attr.selectableItemBackground))
             background = touch.getDrawable(0)
             touch.recycle()
-            addView(battery, LayoutParams(px(30), px(72)).apply { marginEnd = px(14) })
+            addView(battery, LayoutParams(px(44), px(78)).apply { marginEnd = px(12) })
             addView(LinearLayout(context).apply {
                 orientation = VERTICAL
                 listOf(number, where, label, state, next, numbers, gentle, warn).forEach { addView(it) }
@@ -103,21 +103,26 @@ class ChargerView(context: Context, private val open: (Slot) -> Unit) : LinearLa
             gentle.setTextColor(ink("orange"))
             put(warn, s.warn)
             warn.setTextColor(ink(if (s.danger) "red" else "orange"))
-            battery.show(s.level, ink(s.color))
+            battery.show(s.size, s.level, ink(s.color))
         }
     }
 
+    /** As wide and as high as it is compared with the others, more or less. All take the same room, so that the texts stay in line. */
     private inner class Battery : View(context) {
+        private var size = ""
         private var level = 0
         private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = plain; alpha = 150; style = Paint.Style.STROKE; strokeWidth = 2 * dp }
         private val cap = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = plain; alpha = 150 }
         private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
 
-        fun show(percent: Int, ink: Int) { level = percent; fill.color = ink; invalidate() }
+        fun show(what: String, percent: Int, ink: Int) { size = what; level = percent; fill.color = ink; invalidate() }
 
         override fun onDraw(canvas: Canvas) {
-            val w = width.toFloat(); val h = height.toFloat(); val top = 5 * dp
-            canvas.drawRoundRect(w * .32f, 0f, w * .68f, top + dp, dp, dp, cap)
+            val (wide, high) = when (size) { "AAA" -> 18 to 64; "C" -> 35 to 72; "D" -> 43 to 78; "9V" -> 34 to 63; else -> 24 to 73 }
+            val w = wide * dp; val h = high * dp; val top = 5 * dp
+            canvas.translate((width - w) / 2, (height - h) / 2)
+            // a 9 V block has both poles at the top
+            for ((from, to) in if (size == "9V") listOf(.14f to .39f, .61f to .86f) else listOf(.3f to .7f)) canvas.drawRoundRect(w * from, 0f, w * to, top + dp, dp, dp, cap)
             canvas.drawRoundRect(dp, top + dp, w - dp, h - dp, 6 * dp, 6 * dp, line)
             val room = h - top - 8 * dp
             if (level > 0) canvas.drawRoundRect(4 * dp, h - 4 * dp - room * level / 100, w - 4 * dp, h - 4 * dp, 3 * dp, 3 * dp, fill)
