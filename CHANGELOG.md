@@ -3,7 +3,7 @@
 What is new for the people who use it. The files are on the
 [releases page](https://github.com/naqoyqatsi83/battery-manager/releases).
 
-## Not released yet
+## 0.9.0 - 2027-01-01
 
 ### New
 
