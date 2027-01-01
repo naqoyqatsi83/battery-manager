@@ -22,6 +22,14 @@ object UsedIn {
 
     fun title(all: List<Battery>) = if (all.size == 1) "Battery ${all[0].no} is used in" else "${all.map { it.no }.sorted().joinToString()} are used in"
 
+    /** Out of everything: it asks first, because nobody remembers afterwards where they were. */
+    fun release(context: Context, some: List<Battery>, save: (String) -> Unit) {
+        val places = some.map { it.place }.filter { it.isNotEmpty() }.distinct().joinToString()
+        AlertDialog.Builder(context).setTitle("Release ${some.map { it.no }.sorted().joinToString()}?")
+            .setMessage("They aren't used in anything then. Now in: $places")
+            .setPositiveButton("Release") { _, _ -> save("") }.setNegativeButton("Cancel", null).show()
+    }
+
     @SuppressLint("SetTextI18n")
     fun ask(context: Context, some: List<Battery>, everything: List<Battery>, save: (String) -> Unit) {
         val dp = context.resources.displayMetrics.density

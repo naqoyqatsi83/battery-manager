@@ -131,7 +131,7 @@ class MainActivity : ComponentActivity() {
             addView(version, LinearLayout.LayoutParams(-1, -2))
         }
         list = BatteriesPage(this, link.batteries, link::list, { one.open(it); opened(); showCharger() }, { sets.open(); opened() }, { scan(true, true) }, ::goBack)
-        sets = SetPage(this, link.batteries, { one.open(it); opened(); showCharger() }, ::use, ::goBack)
+        sets = SetPage(this, link.batteries, { one.open(it); opened(); showCharger() }, ::use, { some -> UsedIn.release(this, some) { save(some, it) } }, ::goBack)
         fleet = FleetPage(this, link.batteries, link::list, { list.shown }, { list.open(it); fleet.run(false); opened() }, { one.open(it); opened(); showCharger() }, ::goBack)
         one = BatteryPage(this, link::battery, { d, c -> curves.open(d, c); opened() }, { curves.open(it); opened() }, ::use, ::goBack)
         curves = CurvePage(this, link::curve, ::about, ::goBack)
@@ -224,7 +224,9 @@ class MainActivity : ComponentActivity() {
     }
 
     /** What these batteries are used in. */
-    private fun use(some: List<Battery>) = UsedIn.ask(this, some, link.batteries.all) { place ->
+    private fun use(some: List<Battery>) = UsedIn.ask(this, some, link.batteries.all) { save(some, it) }
+
+    private fun save(some: List<Battery>, place: String) {
         val problem = link.place(some, place)
         if (problem != null) tell("Not saved. $problem") else { inside.removeCallbacks(unanswered); inside.postDelayed(unanswered, Page.PATIENCE) }
     }
