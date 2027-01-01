@@ -1,7 +1,7 @@
 plugins { id("com.android.application") }
 
 // from the release's tag; at home the next one
-val version = System.getenv("VERSION") ?: "0.7.0"
+val version = System.getenv("VERSION") ?: "0.8.0"
 // a build between two releases says so, and has the number of the last release: Android refuses to go back to a lower one
 val test = System.getenv("TEST_BUILD")?.takeIf { it.isNotEmpty() }?.let { "-test.$it" } ?: ""
 val keystore: String? = System.getenv("KEYSTORE_FILE")

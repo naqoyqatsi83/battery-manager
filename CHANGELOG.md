@@ -3,7 +3,9 @@
 What is new for the people who use it. The files are on the
 [releases page](https://github.com/naqoyqatsi83/battery-manager/releases).
 
-## Not released yet
+## 0.8.0 - 2027-01-01
+
+Install it on the computer and on the phone: some of the new things need both. Computers that share a history should all get it.
 
 ### New
 
