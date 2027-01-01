@@ -834,6 +834,29 @@ mod tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
+    /// The demo as a computer for the app in an emulator, for the pictures in the README: see tools/phone-pictures.sh.
+    /// PHONE is the port that leads to the app, and the key in the app.
+    #[test]
+    #[ignore = "only for pictures"]
+    fn a_computer_for_the_emulator() {
+        let Ok(phone) = std::env::var("PHONE") else { return };
+        let (port, key) = phone.split_once(' ').unwrap();
+        let key = pair::Key::from_text(key).unwrap();
+        let dir = std::env::temp_dir().join(format!("battery-manager-pictures-{}", std::process::id()));
+        let s = shared(Some(dir.clone()), egui::Context::default()).unwrap();
+        save_key(&s, &key).unwrap();
+        crate::demo::fill(&s).unwrap();
+        run(&s, crate::demo::run);
+        // the app may still be starting; when it is closed, this is over
+        let t = (0..60).find_map(|_| {
+            std::thread::sleep(Duration::from_millis(500));
+            pair::Talk::start(Ipv4Addr::LOCALHOST, port.parse().unwrap(), &key, NAME).ok()
+        });
+        let end = t.map(|t| hold(&s, t, &key));
+        let _ = std::fs::remove_dir_all(dir);
+        assert!(end.is_some(), "the app doesn't answer");
+    }
+
     #[test]
     fn live_goes_through_the_file() {
         let state = parse(&packet(&[("2", true, "Cycle", "Discharging", 60, 1.2, 0.25, 0.0, 250.0)]));

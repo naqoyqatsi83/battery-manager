@@ -930,7 +930,7 @@ fn nothing_is_filled_where_nobody_listened() {
     assert!(long < 12, "{long} columns are filled");
 }
 
-/// The pictures in the README: SHOTS=docs cargo test -p battery-manager pictures -- --ignored
+/// The pictures in the README (those of the app: tools/phone-pictures.sh): SHOTS=$PWD/docs cargo test -p battery-manager pictures -- --ignored
 #[test]
 #[ignore = "only makes pictures"]
 fn pictures_for_the_readme() {

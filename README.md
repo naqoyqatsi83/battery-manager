@@ -42,6 +42,15 @@ good.
 
 ![All batteries together](docs/fleet.png)
 
+**On the phone:** what is in the charger, its curves, one battery, and all of them together
+
+<p align="center">
+  <img src="docs/phone-charger.png" width="24%" alt="App: what is in the charger">
+  <img src="docs/phone-curves.png" width="24%" alt="App: the curves of a battery in the charger">
+  <img src="docs/phone-battery.png" width="24%" alt="App: one battery and its charges">
+  <img src="docs/phone-fleet.png" width="24%" alt="App: all batteries together">
+</p>
+
 *The batteries in the pictures are made up. `battery-manager --demo` shows the same.*
 
 > Work in progress. In daily use on Linux; the Windows version is new.
