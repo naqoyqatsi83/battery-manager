@@ -15,7 +15,7 @@ import kotlin.math.roundToInt
 
 /** For a device that needs several batteries: some that fit together. The list behind this page asks for news. `choose`: one battery. */
 @SuppressLint("SetTextI18n", "ViewConstructor")
-class SetPage(context: Context, private val batteries: Batteries, private val choose: (Battery) -> Unit, private val take: (List<Battery>) -> Unit, leave: () -> Unit) : Page(context) {
+class SetPage(context: Context, private val batteries: Batteries, private val choose: (Battery) -> Unit, private val take: (List<Battery>) -> Unit, private val release: (List<Battery>) -> Unit, leave: () -> Unit) : Page(context) {
     private val plain = text(14f).currentTextColor
     private val sizes = LinearLayout(context)
     private val counts = LinearLayout(context)
@@ -133,7 +133,10 @@ class SetPage(context: Context, private val batteries: Batteries, private val ch
         card.addView(write("${f.low.roundToInt()} to ${f.high.roundToInt()} mAh, ${f.all.map { it.name }.distinct().joinToString(" and ")}", 14f).apply { alpha = .8f })
         val places = f.all.map { it.place }.filter { it.isNotEmpty() }.distinct()
         if (places.isNotEmpty()) card.addView(write("now in: ${places.joinToString()}", 14f).apply { context.ink("blue")?.let(::setTextColor) })
-        if (connected) card.addView(button("Take them") { take(f.all) }, LayoutParams(-2, -2).apply { topMargin = px(10) })
+        if (connected) card.addView(LinearLayout(context).apply {
+            addView(button("Take them") { take(f.all) }, LayoutParams(-2, -2).apply { marginEnd = px(8) })
+            if (places.isNotEmpty()) addView(button("Release") { release(f.all) }, LayoutParams(-2, -2))
+        }, LayoutParams(-1, -2).apply { topMargin = px(10) })
         return card
     }
 
