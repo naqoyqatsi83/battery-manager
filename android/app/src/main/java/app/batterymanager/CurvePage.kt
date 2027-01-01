@@ -27,14 +27,16 @@ import kotlin.math.abs
 class CurvePage(context: Context, private val ask: (String, Curve.View?, Boolean) -> String?, private val about: (Slot) -> (() -> Unit)?, leave: () -> Unit) : Page(context) {
     private val blue = context.getColor(R.color.blue)
     private val orange = context.getColor(R.color.orange)
+    private val green = context.getColor(R.color.good)
+    private fun color(c: Curve, i: Int) = when (c.ink(i)) { Curve.Ink.BLUE -> blue; Curve.Ink.ORANGE -> orange; Curve.Ink.GREEN -> green }
 
     private val title = text(20f).apply { typeface = Typeface.DEFAULT_BOLD }
     private val state = text(14f)
     private val note = text(14f).apply { alpha = .8f; minLines = 2 }
     private val ink = title.currentTextColor
     private val plots = listOf(
-        Plot("Voltage", "V", 3, false) { listOf(Line("", it.volts) { blue }) },
-        Plot("Current", "A", 2, true) { c -> listOf(Line("", c.amps) { i -> if (c.out(i)) orange else blue }) },
+        Plot("Voltage", "V", 3, false) { c -> listOf(Line("", c.volts) { i -> color(c, i) }) },
+        Plot("Current", "A", 2, true) { c -> listOf(Line("", c.amps) { i -> color(c, i) }) },
         Plot("Capacity", "mAh", 0, true) { listOf(Line("in", it.charged) { blue }, Line("out", it.discharged) { orange }) },
     )
     private val all = button("Whole curve") { look(null) }

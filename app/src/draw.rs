@@ -201,7 +201,7 @@ pub struct Curves {
 
 /// Every line has a point for every moment.
 struct Lines {
-    modes: Vec<String>,
+    flow: Vec<char>,
     volts: Vec<[f64; 2]>,
     amps: Vec<[f64; 2]>,
     charged: Vec<[f64; 2]>,
@@ -266,6 +266,36 @@ fn empty_start(s: &Session, some: &[Sample]) -> usize {
 
 /// The curves for the phone, all of them or only from one second to another. It takes no messages longer than 8 KB, so there
 /// are not many points, and whole numbers: mV, mA, mAh, and seconds since the start.
+/// What happens at this moment: i(nto the battery), o(ut of it), r(eady), e(mpty, after DISCHARGE), or nothing of that.
+fn flow(s: &Session, x: &Sample) -> char {
+    match &*x.mode {
+        "Charging" => 'i',
+        "Discharging" => 'o',
+        "Ready" if s.program.as_deref() == Some("Discharge") => 'e',
+        "Ready" => 'r',
+        _ => '-',
+    }
+}
+
+fn word(flow: char) -> &'static str {
+    match flow {
+        'i' => "charging",
+        'o' => "discharging",
+        'r' => "ready",
+        'e' => "empty",
+        _ => "waiting",
+    }
+}
+
+/// Green after the end: there one sees how the voltage settles, and whether a battery loses its charge.
+fn ink(flow: char) -> Color32 {
+    match flow {
+        'o' | 'e' => ORANGE,
+        'r' => GREEN,
+        _ => BLUE,
+    }
+}
+
 pub fn for_phone(s: &Session, all: &[Sample], view: Option<(f64, f64)>, now: f64) -> Value {
     const MOST: usize = 240;
     let Some(last) = all.last() else { return json!({}) };
@@ -281,12 +311,6 @@ pub fn for_phone(s: &Session, all: &[Sample], view: Option<(f64, f64)>, now: f64
     let exact = view.is_some() && part.len() <= MOST;
     let some = if exact { part.to_vec() } else { few(part, MOST) };
     let line = |f: fn(&Sample) -> f64| some.iter().map(|x| f(x).round() as i64).collect::<Vec<_>>();
-    // a letter for every point: is the current going into the battery, out of it, or nowhere?
-    let flow = |x: &Sample| match &*x.mode {
-        "Charging" => 'i',
-        "Discharging" => 'o',
-        _ => '-',
-    };
     json!({
         "id": s.id,
         "ago": (now - s.started).round() as i64,
@@ -297,7 +321,7 @@ pub fn for_phone(s: &Session, all: &[Sample], view: Option<(f64, f64)>, now: f64
         "a": line(|x| x.a * 1000.0),
         "in": line(|x| x.charged),
         "out": line(|x| x.discharged),
-        "flow": some.iter().map(flow).collect::<String>(),
+        "flow": some.iter().map(|x| flow(s, x)).collect::<String>(),
         "skip": if exact { 0 } else { empty_start(s, &some) },
     })
 }
@@ -306,7 +330,7 @@ impl Lines {
     fn new(s: &Session, some: &[Sample]) -> Lines {
         let line = |f: fn(&Sample) -> f64| some.iter().map(|x| [(x.t - s.started) / 3600.0, f(x)]).collect::<Vec<_>>();
         Lines {
-            modes: some.iter().map(|x| x.mode.to_lowercase()).collect(),
+            flow: some.iter().map(|x| flow(s, x)).collect(),
             volts: line(|x| x.v),
             amps: line(|x| x.a),
             charged: line(|x| x.charged),
@@ -354,16 +378,18 @@ impl Curves {
         // looking closely, nothing is left out
         let skip = if std::ptr::eq(l, &self.exact) { 0 } else { l.skip.saturating_sub(part.start) };
         let (first, last) = (l.volts[0][0], l.volts[l.volts.len() - 1][0]);
-        // the current has the colors of the capacity: into the battery, or out of it
-        let flow: Vec<Color32> = l.modes[part.clone()].iter().map(|m| if m == "discharging" { ORANGE } else { BLUE }).collect();
+        // voltage and current have the colors of the capacity: into the battery, or out of it. Then green
+        let flow: Vec<Color32> = l.flow[part.clone()].iter().map(|f| ink(*f)).collect();
         let (blue, orange) = (vec![BLUE; flow.len()], vec![ORANGE; flow.len()]);
         let words = [("in", BLUE), ("out", ORANGE)];
         let flows = words.into_iter().filter(|w| flow.contains(&w.1)).collect();
+        let what = [("charging", BLUE), ("discharging", ORANGE), ("ready", GREEN)];
+        let mut what: Vec<_> = what.into_iter().filter(|w| flow.contains(&w.1)).collect();
         let low = l.volts[..l.skip].iter().map(|p| p[1]).fold(f64::MAX, f64::min);
         let start = format!("from {low:.2} V at the start");
-        let start = if skip > 0 { vec![(&*start, BLUE)] } else { vec![] };
+        what.extend((skip > 0).then_some((&*start, BLUE)));
         let plots: [One; 3] = [
-            ("Voltage", "V", 3, start, vec![("", &l.volts[part.clone()], &blue)]),
+            ("Voltage", "V", 3, what, vec![("", &l.volts[part.clone()], &flow)]),
             ("Current", "A", digits(l.amps.iter().all(|p| p[1] < 0.1)), flows, vec![("", &l.amps[part.clone()], &flow)]),
             (
                 "Capacity",
@@ -458,7 +484,7 @@ impl Curves {
                     .map(|(name, points, colors)| (points[i], format!("{:.digits$} {unit} {name}", points[i][1]), colors[i]))
                     .collect::<Vec<_>>();
                 let hour = l.volts[part.start + i][0];
-                let when = format!("{}, {}\n{}", hours(hour), dates.moment(self.started + hour * 3600.0), l.modes[part.start + i]);
+                let when = format!("{}, {}\n{}", hours(hour), dates.moment(self.started + hour * 3600.0), word(l.flow[part.start + i]));
                 probe(ui, &shown.transform, &values, &when);
             }
         };
@@ -684,7 +710,7 @@ pub fn qr(ui: &mut Ui, text: &str, size: f32) {
 
 #[cfg(test)]
 pub mod tests {
-    use super::{BLUE, Curves, Dates, ORANGE, calm, extremes, nearest, parts};
+    use super::{BLUE, Curves, Dates, GREEN, ORANGE, calm, extremes, flow, ink, nearest, parts};
     use battery_core::store::{Sample, Session};
     use chrono::TimeZone;
 
@@ -717,6 +743,18 @@ pub mod tests {
     fn a_line_with_two_colors_has_no_gap() {
         assert_eq!(parts(&[BLUE, BLUE, ORANGE, ORANGE, BLUE]), [(0..2, BLUE), (1..4, ORANGE), (3..5, BLUE)]);
         assert_eq!(parts(&[ORANGE]), [(0..1, ORANGE)]);
+    }
+
+    #[test]
+    fn green_is_only_what_is_full() {
+        let at = |mode: &str| Sample { t: 0.0, v: 1.4, a: 0.0, charged: 0.0, discharged: 0.0, mode: mode.into(), temperature: None };
+        let colors = |program: &str| {
+            let s = battery_core::store::Session { program: Some(program.into()), ..session() };
+            ["Charging", "Discharging", "Ready", "Error"].map(|m| ink(flow(&s, &at(m))))
+        };
+        assert_eq!(colors("Cycle"), [BLUE, ORANGE, GREEN, BLUE]);
+        // finished, but empty
+        assert_eq!(colors("Discharge"), [BLUE, ORANGE, ORANGE, BLUE]);
         assert!(parts(&[]).is_empty());
     }
 

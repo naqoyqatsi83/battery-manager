@@ -17,7 +17,7 @@ class CurveTest {
         assertEquals(1.314f, c.volts[1], 1e-6f)
         assertEquals(listOf(.754f, 32f, 5f), listOf(c.amps[1], c.charged[2], c.discharged[3]))
         assertEquals(listOf("charging", "discharging"), listOf(c.word(0), c.word(3)))
-        assertEquals(listOf(false, true), listOf(c.out(2), c.out(3)))
+        assertEquals(listOf(Curve.Ink.BLUE, Curve.Ink.ORANGE), listOf(c.ink(2), c.ink(3)))
         assertFalse(Curve.read(text(view = "[0,120]"))!!.whole)
         assertEquals(listOf(0, 1, 3), listOf(-5f, 70f, 9999f).map(c::nearest))
     }
@@ -62,5 +62,11 @@ class CurveTest {
         assertEquals(listOf("1.30", "1.35", "1.40", "1.45"), volts.map { "%.${digits}f".format(java.util.Locale.ROOT, it) })
         assertEquals(listOf(0f, 1000f, 2000f) to 0, Curve.values(0f, 2900f))
         assertEquals(listOf(1f) to 2, Curve.values(1f, 1f))
+    }
+
+    @Test fun greenIsOnlyWhatIsFull() {
+        val c = Curve.read(text(flow = "-ore"))!!
+        assertEquals(listOf(Curve.Ink.BLUE, Curve.Ink.ORANGE, Curve.Ink.GREEN, Curve.Ink.ORANGE), (0..3).map(c::ink))
+        assertEquals(listOf("", "discharging", "ready", "empty"), (0..3).map(c::word))
     }
 }

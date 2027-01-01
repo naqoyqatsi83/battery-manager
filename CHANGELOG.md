@@ -10,6 +10,11 @@ What is new for the people who use it. The files are on the
 - **Phone, "Used in":** on the page of a battery, and "Take them" and "Release" for a whole set. It is the only thing of a battery that the app can
   change; the computer checks and keeps it. Both need this version
 
+### Changed
+
+- **Curves:** the voltage has the colors of what happens, too: blue while charging, orange while discharging, and green when the
+  battery is ready. After the end one sees how it settles, and whether a battery loses its charge
+
 ## 0.9.0 - 2027-01-01
 
 ### New

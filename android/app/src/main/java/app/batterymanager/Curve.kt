@@ -34,9 +34,10 @@ class Curve private constructor(j: JSONObject) {
         require(at.size > 1 && listOf(volts, amps, charged, discharged).all { it.size == at.size } && flow.length == at.size && skip in 0..at.size - 2)
     }
 
-    /** Is the current going out of the battery at this point? */
-    fun out(i: Int) = flow[i] == 'o'
-    fun word(i: Int) = when (flow[i]) { 'i' -> "charging"; 'o' -> "discharging"; else -> "" }
+    enum class Ink { BLUE, ORANGE, GREEN }
+    /** The same as in the window: into the battery, out of it, and green after the end. Empty after DISCHARGE isn't green. */
+    fun ink(i: Int) = when (flow[i]) { 'o', 'e' -> Ink.ORANGE; 'r' -> Ink.GREEN; else -> Ink.BLUE }
+    fun word(i: Int) = when (flow[i]) { 'i' -> "charging"; 'o' -> "discharging"; 'r' -> "ready"; 'e' -> "empty"; else -> "" }
 
     /** Are there points for all of this part? */
     fun has(view: View) = asked == null || asked.from <= view.from + 1 && asked.to >= view.to - 1
