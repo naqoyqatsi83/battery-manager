@@ -282,7 +282,7 @@ class MainActivity : ComponentActivity() {
     private fun showVersion() {
         val own = "Version ${packageManager.getPackageInfo(packageName, 0).versionName}"
         val newer = link.newer
-        version.text = if (newer == null) own else "$own. ${newer.first} is there: see what is new"
+        version.text = if (newer == null) own else "$own. Version ${newer.first} is out, tap to see what's new"
         version.setTextColor(if (newer == null) plain else getColor(R.color.blue))
         version.alpha = if (newer == null) .85f else 1f
         version.setOnClickListener {

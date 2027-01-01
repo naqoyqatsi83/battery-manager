@@ -887,20 +887,20 @@ fn a_newer_release() {
     };
     for quiet in [env!("CARGO_PKG_VERSION"), "0.1.0", "nonsense", "99.0.0-test.5"] {
         newest(&mut w, quiet);
-        assert!(!w.sees("is there, this is"), "{quiet}");
+        assert!(!w.sees("is out. You have"), "{quiet}");
     }
     newest(&mut w, "99.9.0");
     // one in the demo is discharging
-    assert!(w.sees("Version 99.9.0 is there") && w.sees("Better wait"));
+    assert!(w.sees("Version 99.9.0 is out") && w.sees("Better wait"));
     w.shot("note");
     w.click("Close");
-    assert!(!w.sees("is there, this is"));
+    assert!(!w.sees("is out. You have"));
     newest(&mut w, "99.10.0");
-    assert!(w.sees("Version 99.10.0 is there"));
+    assert!(w.sees("Version 99.10.0 is out"));
     w.click("Settings");
     w.shot("settings");
     w.click("Tell me when there is a newer version");
-    assert!(!w.sees("is there, this is"));
+    assert!(!w.sees("is out. You have"));
 }
 
 #[test]

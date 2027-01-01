@@ -227,7 +227,7 @@ impl App {
         // an update takes some seconds of the recording, and there is one time when they count
         let measuring = self.shared.store().open_sessions().values().any(|s| s.mode == "Discharging");
         let wait = if measuring { " Better wait until nothing is discharging: then the capacity is measured." } else { "" };
-        let text = format!("Version {} is there, this is {}.{wait}", newer::text(r), newer::text(Version::own().release));
+        let text = format!("Version {} is out. You have {}.{wait}", newer::text(r), newer::text(Version::own().release));
         note(ui, BLUE, &text, |ui| {
             if ui.add(strong_button("What is new, and the files")).clicked()
                 && let Err(e) = crate::service::show(std::path::Path::new(&newer::page(r)))
