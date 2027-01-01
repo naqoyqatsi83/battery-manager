@@ -879,6 +879,31 @@ fn several_slots() {
 }
 
 #[test]
+fn a_newer_release() {
+    let mut w = Window::demo("newer", [1100.0, 1300.0], egui::Theme::Dark);
+    let newest = |w: &mut Window, v: &str| {
+        w.app().act(|s| s.set(newer::NEWEST, v));
+        w.steps();
+    };
+    for quiet in [env!("CARGO_PKG_VERSION"), "0.1.0", "nonsense", "99.0.0-test.5"] {
+        newest(&mut w, quiet);
+        assert!(!w.sees("is there, this is"), "{quiet}");
+    }
+    newest(&mut w, "99.9.0");
+    // one in the demo is discharging
+    assert!(w.sees("Version 99.9.0 is there") && w.sees("Better wait"));
+    w.shot("note");
+    w.click("Close");
+    assert!(!w.sees("is there, this is"));
+    newest(&mut w, "99.10.0");
+    assert!(w.sees("Version 99.10.0 is there"));
+    w.click("Settings");
+    w.shot("settings");
+    w.click("Tell me when there is a newer version");
+    assert!(!w.sees("is there, this is"));
+}
+
+#[test]
 fn an_older_app_or_program() {
     use battery_core::pair::Version;
     let mut w = Window::demo("versions", [1100.0, 780.0], egui::Theme::Dark);

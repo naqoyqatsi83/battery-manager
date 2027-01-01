@@ -203,6 +203,7 @@ pub fn record(dir: PathBuf) -> Result<()> {
     run(&s, folder);
     run(&s, phone);
     run(&s, pairing);
+    run(&s, crate::newer::watch);
     let (since, file, mut others) = (now(), dir.join("live.json"), 0);
     println!("recording");
     loop {
@@ -564,6 +565,7 @@ fn hold(s: &Shared, mut t: pair::Talk, key: &pair::Key) -> std::io::Result<()> {
     let (mut asked, mut told) = (None, None);
     let (mut finished, mut stepped, mut filled) = (Finished::default(), Finished::default(), Finished::default());
     let mut collected = false;
+    let mut newest = None;
     // when the charger was sent last, while the phone wants it
     let (mut looking, mut known) = (None::<Option<Instant>>, Known::default());
     // before anything else: this way the app knows a program that is older than this
@@ -608,6 +610,15 @@ fn hold(s: &Shared, mut t: pair::Talk, key: &pair::Key) -> std::io::Result<()> {
         for text in news.iter().flatten() {
             t.send(text)?;
             spoken = Instant::now();
+        }
+        // also one that this program already is: the app can be older. An app from before doesn't know the word, and ignores it
+        let release = crate::newer::known(&s.store());
+        if release != newest {
+            if let Some(r) = release {
+                t.send(&format!("newest {}", crate::newer::text(r)))?;
+                spoken = Instant::now();
+            }
+            newest = release;
         }
         if ready != told {
             if let Some((key, text)) = &ready {

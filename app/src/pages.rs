@@ -2,7 +2,7 @@
 use crate::draw::{self, BLUE, GREEN, ORANGE, RED, bar, card, dim, duration, health, strong_button};
 use crate::forms::Form;
 use crate::outlook::{before, hint, hurried, look, outlook};
-use crate::{App, Data, Page, due};
+use crate::{App, Data, Page, due, newer};
 use battery_core::charger::{SLOTS, Slot, State, settings};
 use battery_core::pair::Version;
 use battery_core::port::Cable;
@@ -181,6 +181,7 @@ impl App {
             );
         }
         self.versions_note(ui);
+        self.newer_note(ui);
         for (a, b) in self.data.conflicts.clone() {
             let text =
                 format!("Two batteries have the number {}: {} and {}. They were added on different computers.", a.no, label(&a), label(&b));
@@ -216,6 +217,25 @@ impl App {
         note(ui, ORANGE, text, |ui| {
             if ui.button("OK").clicked() {
                 self.act(|s| s.set("versions", &both));
+            }
+        });
+    }
+
+    /// Closed: until there is a still newer one.
+    fn newer_note(&mut self, ui: &mut Ui) {
+        let Some(r) = self.data.newer else { return };
+        // an update takes some seconds of the recording, and there is one time when they count
+        let measuring = self.shared.store().open_sessions().values().any(|s| s.mode == "Discharging");
+        let wait = if measuring { " Better wait until nothing is discharging: then the capacity is measured." } else { "" };
+        let text = format!("Version {} is there, this is {}.{wait}", newer::text(r), newer::text(Version::own().release));
+        note(ui, BLUE, &text, |ui| {
+            if ui.add(strong_button("What is new, and the files")).clicked()
+                && let Err(e) = crate::service::show(std::path::Path::new(&newer::page(r)))
+            {
+                self.problem = Some(format!("The browser can't be opened: {e}"));
+            }
+            if ui.button("Close").on_hover_text("Until there is a still newer one").clicked() {
+                self.act(|s| s.set(newer::CLOSED, &newer::text(r)));
             }
         });
     }
@@ -1337,6 +1357,20 @@ impl App {
             });
             if dates != self.data.dates {
                 self.act(|s| s.set("dates", dates.name()));
+            }
+        });
+        card(ui).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.label(RichText::new("Newer versions").size(18.0).strong());
+            ui.label(
+                RichText::new(
+                    "Asks GitHub about once a day for the number of the newest release. Nothing about you or your batteries is sent, and nothing is installed by itself.",
+                )
+                .color(dim(ui)),
+            );
+            let mut on = newer::wanted(&self.shared.store());
+            if ui.checkbox(&mut on, "Tell me when there is a newer version").changed() {
+                self.act(|s| s.set(newer::LOOK, if on { "" } else { "off" }));
             }
         });
         card(ui).show(ui, |ui| {

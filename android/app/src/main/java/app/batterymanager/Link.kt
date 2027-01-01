@@ -50,7 +50,8 @@ class Link private constructor(private val app: Context) : Waiting.Events {
     /** The ones that tell about every battery. Versions up to 0.6 only say when all are finished. */
     private val telling = Collections.synchronizedSet(HashSet<String>())
 
-    private val own = "${Version.WORDS} ${app.packageManager.getPackageInfo(app.packageName, 0).versionName}"
+    private val mine = app.packageManager.getPackageInfo(app.packageName, 0).versionName ?: ""
+    private val own = "${Version.WORDS} $mine"
     /** Connected computers: is their program older (-1) or newer (1) than this app? */
     private val fits = ConcurrentHashMap<String, Int>()
     /** So many words their programs know. */
@@ -63,6 +64,8 @@ class Link private constructor(private val app: Context) : Waiting.Events {
     val older get() = here.filterKeys { fits[it] == -1 }.values.distinct()
     /** Is a program newer than this app? */
     val old get() = here.keys.any { fits[it] == 1 }
+    /** A newer release than this app, and its page. The computer looks for it, the app never asks the internet. */
+    val newer get() = Version.newer(prefs.getString("newest", "")!!, mine)
     var stranger = false; private set
     var vpn = false; private set
     var problem: String? = null; private set
@@ -231,6 +234,7 @@ class Link private constructor(private val app: Context) : Waiting.Events {
                 remind(id)
                 main.post { reader?.invoke(word, "") }
             }
+            "newest" -> { prefs.edit().putString("newest", rest.take(20)).apply(); changed() }
             "ask" -> { asking.add(id); Notices.ask(app, id, rest.substringBefore(' '), rest.substringAfter(' ', "").split(' ').filter { it.isNotEmpty() }) }
             "clear" -> { asking.remove(id); if (asking.isEmpty()) Notices.clear(app) }
             "ready" -> Notices.ready(app, id, rest.substringBefore(' '), rest.substringAfter(' ', ""), show = !(each || steps) || id !in telling, sound)

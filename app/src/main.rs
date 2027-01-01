@@ -6,6 +6,7 @@ mod draw;
 mod due;
 mod fleet;
 mod forms;
+mod newer;
 mod outlook;
 mod pages;
 mod phone;
@@ -54,6 +55,8 @@ pub struct Data {
     ask_phone: bool,
     /// The versions of program and app whose note was closed.
     versions: String,
+    /// A newer release than this program, if its note isn't closed.
+    newer: Option<[u32; 3]>,
     /// Nobody has decided yet whether the recorder starts at login.
     ask_login: bool,
 }
@@ -166,6 +169,10 @@ impl App {
                 dates: draw::Dates::named(&s.setting("dates")?.unwrap_or_default()),
                 ask_phone: s.setting("phone")?.is_none(),
                 versions: s.setting("versions")?.unwrap_or_default(),
+                newer: {
+                    let closed = s.setting(newer::CLOSED)?.and_then(|t| newer::release(&t));
+                    newer::known(&s).filter(|n| *n > battery_core::pair::Version::own().release && closed.is_none_or(|c| *n > c))
+                },
                 ask_login: s.setting("login")?.is_none(),
             })
         };

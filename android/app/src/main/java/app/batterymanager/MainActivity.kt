@@ -3,12 +3,14 @@ package app.batterymanager
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.AlertDialog
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.Canvas
 import android.graphics.Paint
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
@@ -39,6 +41,7 @@ import zxingcpp.BarcodeReader
 class MainActivity : ComponentActivity() {
     private lateinit var big: TextView
     private lateinit var detail: TextView
+    private lateinit var version: TextView
     private var plain = 0
     private lateinit var inside: ChargerView
     private lateinit var curves: CurvePage
@@ -118,7 +121,7 @@ class MainActivity : ComponentActivity() {
             addView(light, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.END).apply { setMargins(space, space, space, space) })
         }
         plain = big.currentTextColor
-        val version = text(14f).apply { alpha = .85f; setPadding(0, 0, 0, space / 2); text = "Version ${packageManager.getPackageInfo(packageName, 0).versionName}" }
+        version = text(14f).apply { setPadding(space, space / 2, space, space / 2) }
         // the button and the version stay where they are, however much is in the charger
         val page = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -271,7 +274,22 @@ class MainActivity : ComponentActivity() {
             link.older.forEach { detail.append("\n\n$it is older than this app. Update it there when nothing is charging.") }
             if (link.old) detail.append("\n\nThis app is older than the program on the computer. Update the app, or some things are missing here.")
         }
+        showVersion()
         showCharger()
+    }
+
+    /** With a newer one it becomes something to tap. */
+    private fun showVersion() {
+        val own = "Version ${packageManager.getPackageInfo(packageName, 0).versionName}"
+        val newer = link.newer
+        version.text = if (newer == null) own else "$own. ${newer.first} is there: see what is new"
+        version.setTextColor(if (newer == null) plain else getColor(R.color.blue))
+        version.alpha = if (newer == null) .85f else 1f
+        version.setOnClickListener {
+            try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(newer?.second))) }
+            catch (_: ActivityNotFoundException) { version.text = newer?.second }
+        }
+        version.isClickable = newer != null
     }
 
     private fun showCharger() {
