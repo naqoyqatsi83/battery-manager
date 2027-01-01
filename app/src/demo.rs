@@ -67,15 +67,16 @@ pub fn run(s: &Shared) {
     loop {
         let x = |total: f64| ((now() - start + 3600.0 - ahead) / total).min(1.0);
         let minutes = ((now() - start + 3600.0 - ahead) / 60.0) as u16;
+        // the times fit the currents: 2150 mAh with 1.03 A take 7515 seconds
         let slots = [
-            ("1", true, "Charge", "Charging", minutes, rising(x(9000.0)), 1.03, 2150.0 * x(9000.0), 0.0),
-            ("2", true, "Cycle", "Discharging", minutes, falling(x(5200.0)), 0.24, 0.0, 1890.0 * x(5200.0)),
+            ("1", true, "Charge", "Charging", minutes, rising(x(7515.0)), 1.03, 2150.0 * x(7515.0), 0.0),
+            ("2", true, "Cycle", "Discharging", minutes, falling(x(15120.0)), 0.45, 0.0, 1890.0 * x(15120.0)),
             if x(3500.0) < 1.0 {
                 ("3", true, "Charge", "Charging", minutes, rising(x(3500.0)), 1.54, 1460.0 * x(3500.0), 0.0)
             } else {
                 ("3", false, "Charge", "Ready", 58, 1.44, 0.0, 1460.0, 0.0)
             },
-            ("A", true, "Charge", "Charging", minutes, 9.3 + 0.6 * x(7000.0), 0.03, 180.0 * x(7000.0), 0.0),
+            ("A", true, "Charge", "Charging", minutes, 9.3 + 0.6 * x(21600.0), 0.03, 180.0 * x(21600.0), 0.0),
         ];
         pretend(s, parse(&packet(&slots)).expect("sane"), now() - ahead);
         if !scanned {
