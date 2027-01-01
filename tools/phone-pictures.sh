@@ -1,7 +1,7 @@
 #!/bin/sh
 # The pictures of the app for the README: the real app in an emulator, connected with the demo and its made-up batteries.
 #   emulator -avd <name>                                then, with its name from "adb devices":
-#   sh tools/phone-pictures.sh emulator-5554 <folder>   charger.png, battery.png, curves.png, fleet.png
+#   sh tools/phone-pictures.sh emulator-5554 <folder>   charger.png, battery.png, curves.png, set.png, fleet.png
 # It replaces the app and its data there, so it only takes an emulator and never a phone.
 set -eu
 cd "$(dirname "$0")/.."
@@ -65,7 +65,14 @@ where "Charges" >/dev/null
 picture battery
 tap Back
 # the buttons are below the batteries
+sleep 1
 sh input swipe 500 1500 500 500
 tap Fleet
 where Health >/dev/null
 picture fleet
+tap Back
+tap Batteries
+where "12 batteries" >/dev/null
+tap "Find a set"
+where "Take them" >/dev/null
+picture set
