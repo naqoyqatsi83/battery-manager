@@ -34,6 +34,8 @@ pub struct Live {
     /// The last exchange with the common folder: when, or what went wrong.
     pub folder: Option<std::result::Result<f64, String>>,
     pub phone: Phone,
+    /// The MQTT broker: when it was there last, or what is wrong. None: nothing is sent.
+    pub broker: Option<std::result::Result<f64, String>>,
     /// slot -> battery that is probably back in it
     pub guess: HashMap<String, String>,
     /// Since when the recorder runs, and its last sign of life.
@@ -53,17 +55,18 @@ impl Live {
             Some(Cable::Connected) => json!("connected"),
             Some(Cable::Refused(why)) => json!({ "refused": why }),
         };
-        let folder = match &self.folder {
+        let done = |x: &Option<std::result::Result<f64, String>>| match x {
             None => Value::Null,
             Some(Ok(t)) => json!(t),
             Some(Err(e)) => json!(e),
         };
-        json!({"packet": self.state.as_ref().map(|s| s.raw.clone()), "at": self.at, "cable": cable, "folder": folder, "paired": self.phone.paired, "connected": self.phone.connected,
+        json!({"packet": self.state.as_ref().map(|s| s.raw.clone()), "at": self.at, "cable": cable, "folder": done(&self.folder), "broker": done(&self.broker), "paired": self.phone.paired, "connected": self.phone.connected,
             "phone": self.phone.seen, "app": self.phone.version.map(|v| v.to_string()), "guess": self.guess, "recorder": self.recorder})
     }
 
     fn from_json(v: &Value) -> Live {
         let bytes = |v: &Value| v.as_array().map(|a| a.iter().filter_map(|b| b.as_u64().map(|b| b as u8)).collect::<Vec<u8>>());
+        let done = |v: &Value| v.as_f64().map(Ok).or_else(|| v.as_str().map(|e| Err(e.into())));
         Live {
             state: bytes(&v["packet"]).and_then(|p| parse(&p)),
             at: v["at"].as_f64(),
@@ -74,7 +77,8 @@ impl Live {
                 Value::Object(o) => Some(Cable::Refused(o.get("refused").and_then(Value::as_str).unwrap_or_default().into())),
                 _ => None,
             },
-            folder: v["folder"].as_f64().map(Ok).or_else(|| v["folder"].as_str().map(|e| Err(e.into()))),
+            folder: done(&v["folder"]),
+            broker: done(&v["broker"]),
             phone: Phone {
                 paired: v["paired"] == true,
                 connected: v["connected"] == true,
@@ -138,6 +142,11 @@ impl Shared {
         Some(self.dir.as_ref()?.join("phone.key"))
     }
 
+    /// Where the broker and its password are kept. None in the demo.
+    pub fn broker_file(&self) -> Option<PathBuf> {
+        Some(self.dir.as_ref()?.join("mqtt.json"))
+    }
+
     fn hear(&self, state: State, at: f64) {
         let new = {
             let mut s = self.store();
@@ -168,6 +177,11 @@ fn shared(dir: Option<PathBuf>, ctx: egui::Context) -> Result<Arc<Shared>> {
     };
     let live = Live { at: store.last_heard()?, ..Live::default() };
     Ok(Arc::new(Shared { store: Mutex::new(store), live: Mutex::new(live), changed: AtomicU64::new(1), dir, ctx }))
+}
+
+#[cfg(test)]
+pub fn for_tests(dir: &Path) -> Arc<Shared> {
+    shared(Some(dir.into()), egui::Context::default()).unwrap()
 }
 
 fn run(s: &Arc<Shared>, f: fn(&Shared)) {
@@ -204,6 +218,7 @@ pub fn record(dir: PathBuf) -> Result<()> {
     run(&s, phone);
     run(&s, pairing);
     run(&s, crate::newer::watch);
+    run(&s, crate::home::watch);
     let (since, file, mut others) = (now(), dir.join("live.json"), 0);
     println!("recording");
     loop {
@@ -363,13 +378,18 @@ fn load_key(s: &Shared) -> Option<pair::Key> {
 
 fn save_key(s: &Shared, key: &pair::Key) -> std::io::Result<()> {
     let Some(file) = s.key_file() else { return Ok(()) };
+    write_secret(&file, key.to_text().as_bytes())
+}
+
+/// All or nothing, and readable only by the user.
+pub fn write_secret(file: &Path, text: &[u8]) -> std::io::Result<()> {
     let new = file.with_extension("new");
     let _ = std::fs::remove_file(&new);
     let mut o = std::fs::OpenOptions::new();
     o.write(true).create_new(true);
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut o, 0o600);
-    std::io::Write::write_all(&mut o.open(&new)?, key.to_text().as_bytes())?;
+    std::io::Write::write_all(&mut o.open(&new)?, text)?;
     std::fs::rename(new, file)
 }
 
@@ -499,13 +519,13 @@ fn in_charger(s: &Shared, known: &mut Known) -> String {
 }
 
 /// Seconds since the charger was heard, and what it said if that was just now.
-fn heard_state(s: &Shared) -> (Option<f64>, Option<State>) {
+pub fn heard_state(s: &Shared) -> (Option<f64>, Option<State>) {
     let l = s.live();
     let ago = l.at.map(|t| now() - t);
     (ago, l.state.clone().filter(|_| ago.is_some_and(|a| a < 6.0)))
 }
 
-fn refresh(s: &Shared, store: &Store, known: &mut Known) {
+pub fn refresh(s: &Shared, store: &Store, known: &mut Known) {
     // first the version: what changes while this reads is read again the next time
     let version = s.version();
     if known.version != version
@@ -887,6 +907,7 @@ mod tests {
                 cable: cable.clone(),
                 folder: folder.clone(),
                 phone: phone.clone(),
+                broker: folder.clone(),
                 guess: guess.clone(),
                 recorder: Some((1.0, now())),
             };

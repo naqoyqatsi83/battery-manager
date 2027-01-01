@@ -879,6 +879,32 @@ fn several_slots() {
 }
 
 #[test]
+fn a_broker_for_home_assistant() {
+    let mut w = Window::demo("broker", [1100.0, 1500.0], egui::Theme::Dark);
+    w.click("Settings");
+    assert!(w.sees("Home Assistant") && !w.sees("Password"));
+    w.click("Set up");
+    w.click("Connect");
+    assert!(w.sees("an address and a port are needed"));
+    w.click("encrypted");
+    assert!(w.sees("everybody in the network can read the password"));
+    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = l.local_addr().unwrap().port();
+    drop(l);
+    w.app().broker.as_mut().unwrap().enter("127.0.0.1", port);
+    w.click("Connect");
+    let start = Instant::now();
+    while !w.sees("nobody listens") {
+        assert!(start.elapsed() < Duration::from_secs(10), "no answer");
+        std::thread::sleep(Duration::from_millis(50));
+        w.steps();
+    }
+    w.shot("wrong");
+    w.click("Cancel");
+    assert!(w.sees("Set up"));
+}
+
+#[test]
 fn a_newer_release() {
     let mut w = Window::demo("newer", [1100.0, 1300.0], egui::Theme::Dark);
     let newest = |w: &mut Window, v: &str| {

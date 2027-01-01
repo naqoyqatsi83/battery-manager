@@ -1,11 +1,13 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 //! The window. `battery-manager --demo` shows it with a pretend charger, `--record` is the recorder without a window,
 //! `--at-login [off]` lets it start with every login, `--driver` gets the driver for the charger's cable on Windows.
+mod broker;
 mod demo;
 mod draw;
 mod due;
 mod fleet;
 mod forms;
+mod home;
 mod newer;
 mod outlook;
 mod pages;
@@ -107,6 +109,8 @@ pub struct App {
     form: forms::Form,
     /// Does the recorder start at login?
     at_login: bool,
+    /// Entering the MQTT broker.
+    broker: Option<pages::BrokerForm>,
     /// The driver of the charger's cable is being installed; the thread says how it went.
     driver: Option<std::sync::mpsc::Receiver<Result<(), String>>>,
     /// The last thing that didn't work.
@@ -118,6 +122,7 @@ impl App {
         let widths = shared.store().setting("columns").ok().flatten().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
         App {
             at_login: service::at_login(),
+            broker: None,
             shared,
             data: Data::default(),
             page: Page::Charger,
