@@ -53,30 +53,44 @@ good.
 
 *The batteries in the pictures are made up. `battery-manager --demo` shows the same.*
 
-> Work in progress. In daily use on Linux; the Windows version is new.
+> In daily use on Linux and on the phone; the Windows version is used less. If something goes wrong, please open an
+> [issue](https://github.com/naqoyqatsi83/battery-manager/issues).
 
 ## Start
 
-**Linux:** connect the charger over USB, copy `setup/70-cm2016.rules` to `/etc/udev/rules.d/` (how: see the file), then
+Everything to install is on the [releases page](https://github.com/naqoyqatsi83/battery-manager/releases/latest):
 
-```bash
-cargo build --release -p battery-manager
-sh setup/linux/install.sh
-```
+| | |
+|---|---|
+| Windows 10 and 11 | `battery-manager-...-setup.exe` |
+| Ubuntu, Debian, Mint | `battery-manager_..._amd64.deb` |
+| Fedora, openSUSE | `battery-manager-...x86_64.rpm` |
+| Android 13 and newer | `battery-manager-....apk` |
 
-**Windows:** connect the charger over USB, then start the installer, `battery-manager-...-setup.exe`. If Windows has no driver
-for the charger's cable yet, it gets it from Windows Update; only that asks for an administrator. If the cable is plugged in
+**Windows:** connect the charger over USB, then start the installer. Windows warns about an unknown publisher: *More info > Run
+anyway*. If Windows has no driver for the charger's cable yet, it gets it from Windows Update; only that asks for an administrator. If the cable is plugged in
 later, the window offers the same. Should Windows Update not have it: the "CP210x Universal Windows Driver" from
 [Silicon Labs](https://www.silabs.com/software-and-tools/usb-to-uart-bridge-vcp-drivers).
+
+**Linux:** install the package, for example `sudo apt install ./battery-manager_..._amd64.deb`, connect the charger over USB and
+open *Battery manager* from the menu.
 
 A small recorder runs in the background from then on, also while the window is closed. *Settings > Recording* shows it.
 
 **Updates:** install the new version over the old one. It starts the recorder again. On Windows open the window again after that; on
 Linux it comes back by itself if it was open.
 
-**Phone:** install the app, then *Settings > Pair a phone* and scan the code. The computer connects to the phone and never the
-other way round, so no firewall needs an exception. Both must be in the same network. A phone can be paired with several
+**Phone:** open the `.apk` on the phone. Android asks whether the browser may install apps; allow it for this
+once. Then choose *Settings > Pair a phone* in the window on the computer and scan the code with the app. The computer connects to
+the phone and never the other way round, so no firewall needs an exception. Both must be in the same network. A phone can be paired with several
 computers, or with both systems of one: *Settings* in the app shows them.
+
+**From the source, on Linux:** copy `setup/70-cm2016.rules` to `/etc/udev/rules.d/` (how: see the file), then
+
+```bash
+cargo build --release -p battery-manager
+sh setup/linux/install.sh
+```
 
 ## Good to know
 
