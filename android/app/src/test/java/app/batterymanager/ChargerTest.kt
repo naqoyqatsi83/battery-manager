@@ -24,6 +24,8 @@ class ChargerTest {
         assertEquals(listOf("950 mAh on the label", ""), listOf(a.label, b.label))
         // a program from before says neither which battery and charge it is nor how to charge it better
         assertEquals(listOf("", "", ""), listOf(a.id, a.charge, a.tip))
+        val sizes = """{"ago":1,"fresh":true,"slots":[{"slot":"1","size":"C"},{"slot":"2"},{"slot":"A"}]}"""
+        assertEquals(listOf("C", "AA", "9V"), Charger.read(sizes, 0)!!.slots.map { it.size })
         // nothing there is nothing, not the word "null"
         assertNull(b.no)
         assertEquals(listOf("", "", "", "1 min"), listOf(b.name, b.place, b.warn, b.numbers()))
