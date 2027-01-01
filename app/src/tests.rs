@@ -5,14 +5,15 @@ use egui_kittest::kittest::Queryable;
 use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
-/// Windows draws without a screen by its own renderer (WARP), and that crashes when several windows use it at once.
+/// Several windows at once crash where there is no screen: on Windows in its own renderer (WARP), on Linux now and then in
+/// libvulkan.
 static ONE_BY_ONE: Mutex<()> = Mutex::new(());
 
 struct Window {
     h: Harness<'static, Option<App>>,
     name: &'static str,
     /// The last field: the next one starts when the window is gone.
-    _turn: Option<MutexGuard<'static, ()>>,
+    _turn: MutexGuard<'static, ()>,
 }
 
 impl Window {
@@ -24,7 +25,7 @@ impl Window {
             })
             .ui(ui);
         };
-        let turn = cfg!(windows).then(|| ONE_BY_ONE.lock().unwrap_or_else(|e| e.into_inner()));
+        let turn = ONE_BY_ONE.lock().unwrap_or_else(|e| e.into_inner());
         let mut w = Window { h: Harness::builder().with_size(size).with_theme(theme).wgpu().build_ui_state(show, None), name, _turn: turn };
         // the demo runs through its first hour
         let start = Instant::now();
@@ -914,7 +915,7 @@ fn nothing_is_filled_where_nobody_listened() {
         battery_core::store::Sample { t: hours * 3600.0, v: 1.4, a, charged: 1800.0, discharged: 1100.0, mode, temperature: None }
     };
     let all: Vec<_> = (0..1000).map(one).collect();
-    let _turn = cfg!(windows).then(|| ONE_BY_ONE.lock().unwrap_or_else(|e| e.into_inner()));
+    let _turn = ONE_BY_ONE.lock().unwrap_or_else(|e| e.into_inner());
     let mut h = Harness::builder().with_size([1200.0, 300.0]).wgpu().build_ui(move |ui| {
         draw::style(ui.ctx());
         draw::Curves::new(&draw::tests::session(), &all).show(ui, draw::Dates::Words);
