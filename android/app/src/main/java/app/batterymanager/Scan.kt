@@ -72,6 +72,10 @@ class Scan(private val keepMs: Long = 1500) {
 
         /** 1 to 9999, or null: other codes may lie around. */
         fun number(code: String): Int? = if (Regex("[1-9][0-9]{0,3}").matches(code)) code.toInt() else null
+
+        /** What to say about a code without a battery's number: somebody may have printed the stickers with another program. Null: it has one. */
+        fun other(code: String): String? =
+            if (number(code) != null || code.isBlank()) null else "This code says \"${code.trim().take(30)}\". A battery's sticker has only its number, 1 to 9999."
     }
 }
 

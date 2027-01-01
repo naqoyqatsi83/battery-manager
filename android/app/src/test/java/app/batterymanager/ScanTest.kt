@@ -67,6 +67,11 @@ class ScanTest {
 
     @Test fun onlyBatteryNumbers() = assertEquals(listOf(4602, null, null, null), listOf("4602", "0012", "12345", "http://x").map(Scan::number))
 
+    @Test fun aCodeWithSomethingElseIsExplained() {
+        assertEquals(listOf(null, null), listOf("4602", " ").map(Scan::other))
+        assertEquals("This code says \"Nr. 12\". A battery's sticker has only its number, 1 to 9999.", Scan.other("Nr. 12"))
+    }
+
     @Test fun notesStayUntilTheComputerHasThem() {
         var store = ""
         val n = Notes({ store }, { store = it })
