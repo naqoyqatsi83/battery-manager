@@ -8,6 +8,9 @@ internal fun JSONObject.text(name: String) = if (isNull(name)) "" else optString
 /** One slot as the computer shows it. It does all the calculating, so that both always say the same. */
 class Slot(j: JSONObject) {
     val slot = j.text("slot")
+    /** Of the battery and of its charge, to ask the computer about them. Empty: nobody knows yet which battery it is, or an older version. */
+    val id = j.text("id")
+    val charge = j.text("charge")
     val empty = j.isNull("word")
     /** Null: nobody knows yet which battery it is. */
     val no = if (j.isNull("no")) null else j.optInt("no")
@@ -28,6 +31,8 @@ class Slot(j: JSONObject) {
     val volts = j.text("volts")
     val amps = j.text("amps")
     val fast = j.optBoolean("fast")
+    /** Why fast isn't good, and what is better. Versions before don't say it. */
+    val tip = j.text("tip")
     val warn = j.text("warn")
     val danger = j.optBoolean("danger")
 

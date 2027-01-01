@@ -22,6 +22,8 @@ class ChargerTest {
         assertEquals(listOf(15, 114, 62), listOf(a.no, a.mah, a.level))
         assertEquals("1.21 V, 0.13 A, CYCLE, 1:08 h", a.numbers())
         assertEquals(listOf("950 mAh on the label", ""), listOf(a.label, b.label))
+        // a program from before says neither which battery and charge it is nor how to charge it better
+        assertEquals(listOf("", "", ""), listOf(a.id, a.charge, a.tip))
         // nothing there is nothing, not the word "null"
         assertNull(b.no)
         assertEquals(listOf("", "", "", "1 min"), listOf(b.name, b.place, b.warn, b.numbers()))

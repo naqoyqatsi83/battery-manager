@@ -126,11 +126,11 @@ class MainActivity : ComponentActivity() {
             addView(charger, LinearLayout.LayoutParams(-2, -2).apply { gravity = Gravity.CENTER_HORIZONTAL; topMargin = space / 2; bottomMargin = space / 2 })
             addView(version, LinearLayout.LayoutParams(-1, -2))
         }
-        list = BatteriesPage(this, link.batteries, link::list, { one.open(it); opened() }, { sets.open(); opened() }, { scan(true, true) }, ::goBack)
-        sets = SetPage(this, link.batteries, { one.open(it); opened() }, ::goBack)
-        fleet = FleetPage(this, link.batteries, link::list, { list.shown }, { list.open(it); fleet.run(false); opened() }, { one.open(it); opened() }, ::goBack)
-        one = BatteryPage(this, link::battery, { d, c -> curves.open(d, c); opened() }, ::goBack)
-        curves = CurvePage(this, link::curve, ::goBack)
+        list = BatteriesPage(this, link.batteries, link::list, { one.open(it); opened(); showCharger() }, { sets.open(); opened() }, { scan(true, true) }, ::goBack)
+        sets = SetPage(this, link.batteries, { one.open(it); opened(); showCharger() }, ::goBack)
+        fleet = FleetPage(this, link.batteries, link::list, { list.shown }, { list.open(it); fleet.run(false); opened() }, { one.open(it); opened(); showCharger() }, ::goBack)
+        one = BatteryPage(this, link::battery, { d, c -> curves.open(d, c); opened() }, { curves.open(it); opened() }, ::goBack)
+        curves = CurvePage(this, link::curve, ::about, ::goBack)
         settings = SettingsPage(this, link, { if (it) allowNotices(); Listener.follow(this) }, ::remove, { scan(false) }, ::goBack)
         setContentView(FrameLayout(this).apply {
             listOf(page, fleet, list, sets, one, curves, settings).forEach { addView(it, FrameLayout.LayoutParams(-1, -1)) }
@@ -153,10 +153,33 @@ class MainActivity : ComponentActivity() {
     private fun wished(i: Intent) {
         if (!link.paired) return
         if (i.action == SCAN) scan(true)
+        if (i.action == BATTERY) {
+            curves.close(); one.close(); settings.close()
+            val no = i.getIntExtra(NUMBER, 0)
+            val slot = link.charger()?.charger?.slots?.find { it.no == no }
+            if (slot != null) about(slot)?.invoke() else numbered(no)?.let(one::open)
+            opened(); showCharger()
+        }
         if (i.action == DUE) {
             // nothing may lie over the list
             curves.close(); one.close(); sets.close(); settings.close()
             list.open(Filter(active = true, measure = true, soon = true)); fleet.run(false); opened()
+        }
+    }
+
+    /** Two computers can have given the same number to different batteries: then it isn't clear which one. */
+    private fun numbered(no: Int) = link.batteries.all.filter { it.no == no }.singleOrNull()
+
+    /** The id of the battery in this slot. Programs before don't say it. */
+    private fun id(s: Slot) = s.id.ifEmpty { s.no?.let(::numbered)?.id }
+
+    /** Opens the page of the battery in this slot. Null: nobody knows which one it is, or the page lies behind this one. */
+    private fun about(s: Slot): (() -> Unit)? {
+        val id = id(s)?.takeIf { it != one.id } ?: return null
+        return {
+            curves.close()
+            link.batteries.all.find { it.id == id }?.let(one::open) ?: one.open(id, s)
+            opened(); showCharger()
         }
     }
 
@@ -235,6 +258,7 @@ class MainActivity : ComponentActivity() {
         list.connected(link.computer != null)
         fleet.connected(link.computer != null)
         sets.connected(link.computer != null)
+        one.connected(link.computer != null)
         charger.visibility = if (paired) View.VISIBLE else View.GONE
         choices.visibility = charger.visibility
         pair.visibility = if (paired) View.GONE else View.VISIBLE
@@ -254,6 +278,7 @@ class MainActivity : ComponentActivity() {
         val now = if (link.paired) link.charger() else null
         inside.show(now)
         now?.charger?.slots?.find { it.slot == curves.what }?.let(curves::header)
+        one.charger(one.id?.let { open -> now?.takeIf { it.live }?.charger?.slots?.find { id(it) == open } })
         // the charger is more interesting than the connection
         big.textSize = if (now == null) 30f else 20f
         detail.textSize = if (now == null) 18f else 14f
@@ -348,8 +373,8 @@ class MainActivity : ComponentActivity() {
         scanned()
         list.find(number.toString())
         // two computers can have given the same number to different batteries: then the list shows them
-        link.batteries.all.filter { it.no == number }.singleOrNull()?.let { one.open(it) }
-        opened()
+        numbered(number)?.let(one::open)
+        opened(); showCharger()
     }
 
     private fun keep() {
@@ -396,6 +421,8 @@ class MainActivity : ComponentActivity() {
 
     companion object {
         const val SCAN = "app.batterymanager.SCAN"
+        const val BATTERY = "app.batterymanager.BATTERY"
+        const val NUMBER = "number"
         const val DUE = "app.batterymanager.DUE"
         private const val CAMERA = 1
         private const val LOCAL = 2

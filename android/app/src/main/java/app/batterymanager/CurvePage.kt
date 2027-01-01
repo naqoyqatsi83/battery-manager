@@ -20,10 +20,11 @@ import kotlin.math.abs
  * The curves of the battery in one slot, or of an old charge. The computer has all points and sends some; when somebody
  * looks closely, it is asked again for that part.
  *
+ * `about`: opens the page of the battery in the slot; null if there is none, or if it is open already.
  * `ask`: slot or charge, part (null: all of it), and if it is a slot. It answers with `got`. The text is what is wrong, or null.
  */
 @SuppressLint("SetTextI18n", "ViewConstructor")
-class CurvePage(context: Context, private val ask: (String, Curve.View?, Boolean) -> String?, leave: () -> Unit) : Page(context) {
+class CurvePage(context: Context, private val ask: (String, Curve.View?, Boolean) -> String?, private val about: (Slot) -> (() -> Unit)?, leave: () -> Unit) : Page(context) {
     private val blue = context.getColor(R.color.blue)
     private val orange = context.getColor(R.color.orange)
 
@@ -37,6 +38,8 @@ class CurvePage(context: Context, private val ask: (String, Curve.View?, Boolean
         Plot("Capacity", "mAh", 0, true) { listOf(Line("in", it.charged) { blue }, Line("out", it.discharged) { orange }) },
     )
     private val all = button("Whole curve") { look(null) }
+    private var go: (() -> Unit)? = null
+    private val more = button("All about it") { go?.invoke() }
 
     /** The slot, or the id of an old charge. Null: the page is closed. */
     var what: String? = null; private set
@@ -58,7 +61,7 @@ class CurvePage(context: Context, private val ask: (String, Curve.View?, Boolean
         plots.forEach { box.addView(it, LayoutParams(-1, px(168)).apply { topMargin = px(10) }) }
         box.addView(note, LayoutParams(-1, -2).apply { topMargin = px(6) })
         addView(ScrollView(context).apply { addView(box) }, LayoutParams(-1, 0, 1f))
-        addView(buttons(button("Back", leave), all), LayoutParams(-1, -2))
+        addView(buttons(button("Back", leave), all, more), LayoutParams(-1, -2))
     }
 
     private val again = object : Runnable { override fun run() { request(); if (live) postDelayed(this, EVERY) } }
@@ -69,6 +72,7 @@ class CurvePage(context: Context, private val ask: (String, Curve.View?, Boolean
 
     fun open(d: Details, c: Details.Charge) {
         title.text = d.title
+        go = null; more.visibility = GONE
         state.text = listOf(d.name, "${c.time}: ${c.how}").joinToString("\n")
         open(c.id, false)
     }
@@ -93,6 +97,8 @@ class CurvePage(context: Context, private val ask: (String, Curve.View?, Boolean
     }
 
     fun header(s: Slot) {
+        go = about(s)
+        more.visibility = if (go == null) GONE else VISIBLE
         title.text = "${s.no?.let { "Battery $it" } ?: "Unknown battery"}, slot ${s.slot}"
         state.text = if (s.empty) "The slot is empty now." else listOf(s.name, "${s.word}, ${s.mah} mAh").filter { it.isNotEmpty() }.joinToString("\n")
     }

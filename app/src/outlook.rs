@@ -1,7 +1,7 @@
 //! What the batteries in the charger do and what comes next, in the same words for the window and for the phone.
 use crate::draw::{self, BLUE, Dates, GREEN, ORANGE, RED};
 use crate::due::Due;
-use battery_core::charger::{SLOTS, Slot, State, too_fast};
+use battery_core::charger::{SLOTS, Slot, State, settings, too_fast};
 use battery_core::store::{Battery, Session, Store, Warning, name_in_slot, warning};
 use eframe::egui::Color32;
 use serde_json::{Value, json};
@@ -30,6 +30,12 @@ fn estimate(counted: f64, symbol: Option<f64>) -> f64 {
 /// Charging with more than the battery should get.
 pub fn hurried(b: &Battery, live: &Slot) -> bool {
     live.mode == "Charging" && too_fast(&b.model.size, &b.model.tech, b.model.rated, live.amps)
+}
+
+/// Why that isn't good, and what is better.
+pub fn gentler(b: &Battery) -> String {
+    let gentle = settings(&b.model.size, &b.model.tech, b.model.rated).0.unwrap_or(500);
+    format!("Fast charging, may shorten the life. Gentler: ADJ-CHA {gentle} mA.")
 }
 
 /// A battery that was full long ago but doesn't notice makes heat of all that still goes in. In 18 recorded charges from empty
@@ -234,8 +240,12 @@ pub fn for_phone(ago: Option<f64>, state: Option<&State>, open: &BTreeMap<String
             let (why, then) = hint(s, b, measured, live?.amps)?;
             Some(Warning { dangerous: false, text: format!("It {why}. {then}") })
         });
+        let fast = b.zip(live).filter(|(b, l)| hurried(b, l)).map(|(b, _)| b);
         json!({
             "slot": name,
+            // the battery and the charge, to ask for more about them
+            "id": b.map(|b| &b.id),
+            "charge": s.id,
             "no": b.map(|b| b.no),
             "name": b.map(|b| short(&crate::pages::label(b))),
             "place": b.map(|b| short(&b.place)).filter(|p| !p.is_empty()),
@@ -251,7 +261,8 @@ pub fn for_phone(ago: Option<f64>, state: Option<&State>, open: &BTreeMap<String
             "time": draw::duration(s.minutes),
             "volts": live.map(|l| format!("{:.2}", l.volts)),
             "amps": live.map(|l| format!("{:.*}", draw::digits(battery_core::charger::block(&s.slot)), l.amps)),
-            "fast": b.zip(live).is_some_and(|(b, l)| hurried(b, l)),
+            "fast": fast.is_some(),
+            "tip": fast.map(gentler),
             "warn": warn.as_ref().map(|w| &w.text),
             "danger": warn.is_some_and(|w| w.dangerous) || s.mode == "Error",
         })
@@ -431,7 +442,23 @@ mod tests {
         assert_eq!((&a["mah"], &a["volts"], &a["time"], &a["program"]), (&json!(50.0), &json!("1.25"), &json!("1:00 h"), &json!("Cycle")));
         assert!(a["next"].as_str().unwrap().starts_with("empty about "));
         assert_eq!(a["label"], json!(format!("950 mAh on the label; held 700 mAh, {}", Dates::Iso.day(0.0))));
+        assert_eq!((&a["id"], &a["charge"], &a["tip"]), (&json!(battery.id), &json!(first), &Value::Null));
+        // 1 A is much for such a small one
+        let hot = state(&[("1", true, "Cycle", "Charging", 60, 1.25, 1.0, 100.0, 50.0)]);
+        let hot = for_phone(
+            Some(1.2),
+            Some(&hot),
+            &{
+                let mut open = s.open_sessions().clone();
+                open.get_mut("1").unwrap().mode = "Charging".into();
+                open
+            },
+            &known(&s),
+        );
+        assert_eq!(hot["slots"][0]["fast"], json!(true));
+        assert!(hot["slots"][0]["tip"].as_str().unwrap().contains("Gentler: ADJ-CHA "));
         // nobody knows which battery this is
+        assert_eq!(b["id"], Value::Null);
         assert_eq!(b["label"], Value::Null);
         assert_eq!((&b["no"], &b["mah"], &b["color"]), (&Value::Null, &json!(100.0), &json!("blue")));
         assert_eq!(v["slots"][3], json!({"slot": "4"}));

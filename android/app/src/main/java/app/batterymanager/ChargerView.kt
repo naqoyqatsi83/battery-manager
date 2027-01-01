@@ -62,6 +62,7 @@ class ChargerView(context: Context, private val open: (Slot) -> Unit) : LinearLa
         private val state = text(16f)
         private val next = text(14f)
         private val numbers = text(14f)
+        private val gentle = text(14f)
         private val warn = text(14f).apply { typeface = Typeface.DEFAULT_BOLD }
 
         init {
@@ -73,7 +74,7 @@ class ChargerView(context: Context, private val open: (Slot) -> Unit) : LinearLa
             addView(battery, LayoutParams(px(30), px(72)).apply { marginEnd = px(14) })
             addView(LinearLayout(context).apply {
                 orientation = VERTICAL
-                listOf(number, where, label, state, next, numbers, warn).forEach { addView(it) }
+                listOf(number, where, label, state, next, numbers, gentle, warn).forEach { addView(it) }
             }, LayoutParams(0, -2, 1f))
         }
 
@@ -97,6 +98,9 @@ class ChargerView(context: Context, private val open: (Slot) -> Unit) : LinearLa
             put(numbers, s.numbers())
             numbers.setTextColor(if (s.fast) ink("orange") else plain)
             numbers.alpha = if (s.fast) 1f else DIM
+            // about the current, so only as long as it flows
+            put(gentle, if (live) s.tip else "")
+            gentle.setTextColor(ink("orange"))
             put(warn, s.warn)
             warn.setTextColor(ink(if (s.danger) "red" else "orange"))
             battery.show(s.level, ink(s.color))
