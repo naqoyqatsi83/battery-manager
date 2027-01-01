@@ -565,6 +565,29 @@ fn battery(s: &Shared, id: &str, known: &mut Known) -> String {
     format!("battery {}", one.unwrap_or(json!({})))
 }
 
+/// The phone says what some batteries are used in: "<id>,<id>,... <text>", without a text in nothing any more. The only thing it can
+/// change. The answer is "ok", or what is wrong.
+fn place(s: &Shared, what: &str) -> String {
+    let (ids, text) = what.split_once(' ').unwrap_or((what, ""));
+    let ids: std::collections::BTreeSet<&str> = ids.split(',').filter(|i| !i.is_empty()).collect();
+    let text: String = text.chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
+    let text: String = text.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(80).collect();
+    let done = {
+        let mut store = s.store();
+        let all = store.batteries().unwrap_or_default();
+        if ids.is_empty() || ids.iter().any(|i| all.iter().all(|b| b.id != *i)) {
+            Err("The computer doesn't know this battery any more.".to_string())
+        } else {
+            store.use_in(&ids.iter().map(|i| i.to_string()).collect::<Vec<_>>(), &text).map_err(|e| format!("Not saved: {e}"))
+        }
+    };
+    if done.is_ok() {
+        s.touch();
+        println!("used in, from the phone: {} batteries", ids.len());
+    }
+    format!("placed {}", done.err().unwrap_or("ok".into()))
+}
+
 /// The phone asks for the curves of what is in a slot, or of an old charge by its id: "<slot>", or "<slot> <from> <to>" for a
 /// part of them, in seconds.
 fn curve(s: &Shared, what: &str) -> String {
@@ -685,6 +708,8 @@ fn hold(s: &Shared, mut t: pair::Talk, key: &pair::Key) -> std::io::Result<()> {
             t.send(&curve(s, what))?;
         } else if let Some(from) = m.strip_prefix("list ") {
             t.send(&list(s, from, &mut known))?;
+        } else if let Some(what) = m.strip_prefix("place ") {
+            t.send(&place(s, what))?;
         } else if let Some(id) = m.strip_prefix("battery ") {
             t.send(&battery(s, id, &mut known))?;
         } else if let Some(all) = pair::scans(&m).filter(|a| !a.is_empty()) {
@@ -852,6 +877,25 @@ mod tests {
         let one = ask(&format!("battery {}", one["id"].as_str().unwrap()));
         assert_eq!((&one["no"], &one["charges"][0]["id"]), (&json!(7), &json!(id)));
         assert_eq!((ask("battery x"), ask("list x")["from"].clone()), (json!({}), json!(0)));
+        // the only thing the phone may change, and only for batteries that are there
+        let id = one["id"].as_str().unwrap().to_string();
+        let mut place = |what: String| {
+            p.say(&format!("place {what}"));
+            loop {
+                if let Some(x) = p.hear().unwrap().strip_prefix("placed ") {
+                    let now = s.store().batteries().unwrap()[0].place.clone();
+                    return (x.to_string(), now);
+                }
+            }
+        };
+        let ok = |now: &str| ("ok".to_string(), now.to_string());
+        assert_eq!(place(format!("{id}  Christmas\n lights ")), ok("Christmas lights"));
+        assert_eq!(place(format!("{id},{id} {}", "\u{1f384}".repeat(200))), ok(&"\u{1f384}".repeat(80)));
+        for wrong in ["x torch".to_string(), format!("{id},x torch"), " torch".into(), "".into()] {
+            let (why, now) = place(wrong);
+            assert!(why.contains("doesn't know") && now.starts_with('\u{1f384}'), "{why}");
+        }
+        assert_eq!(place(id), ok(""));
         // one more may be on its way already
         p.say("enough");
         std::thread::sleep(Duration::from_millis(1500));

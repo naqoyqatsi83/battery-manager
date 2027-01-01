@@ -3,6 +3,13 @@
 What is new for the people who use it. The files are on the
 [releases page](https://github.com/naqoyqatsi83/battery-manager/releases).
 
+## Not released yet
+
+### New
+
+- **Phone, "Used in":** on the page of a battery, and "Take them" for a whole set. It is the only thing of a battery that the app can
+  change; the computer checks and keeps it. Both need this version
+
 ## 0.9.0 - 2027-01-01
 
 ### New

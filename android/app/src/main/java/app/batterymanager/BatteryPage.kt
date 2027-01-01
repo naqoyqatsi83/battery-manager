@@ -13,9 +13,9 @@ import android.widget.ScrollView
 import android.widget.TableLayout
 import android.widget.TableRow
 
-/** One battery: how good it is, and its charges. `ask`: by its id; the text is what is wrong, or null. `curves`: shows the curves of a charge. `live`: those of a slot. */
+/** One battery: how good it is, and its charges. `ask`: by its id; the text is what is wrong, or null. `curves`: shows the curves of a charge. `live`: those of a slot. `use`: to say what it is used in. */
 @SuppressLint("SetTextI18n", "ViewConstructor")
-class BatteryPage(context: Context, private val ask: (String) -> String?, private val curves: (Details, Details.Charge) -> Unit, private val live: (Slot) -> Unit, leave: () -> Unit) : Page(context) {
+class BatteryPage(context: Context, private val ask: (String) -> String?, private val curves: (Details, Details.Charge) -> Unit, private val live: (Slot) -> Unit, use: (String) -> Unit, leave: () -> Unit) : Page(context) {
     private val title = text(24f).apply { typeface = Typeface.DEFAULT_BOLD }
     private val name = text(16f)
     private val health = text(36f).apply { typeface = Typeface.DEFAULT_BOLD }
@@ -48,7 +48,7 @@ class BatteryPage(context: Context, private val ask: (String) -> String?, privat
         box.addView(note, LayoutParams(-1, -2).apply { bottomMargin = px(4) })
         box.addView(charges, LayoutParams(-1, -2))
         addView(scroll.apply { addView(box) }, LayoutParams(-1, 0, 1f))
-        addView(buttons(button("Back", leave)), LayoutParams(-1, -2))
+        addView(buttons(button("Back", leave), button("Used in ...") { id?.let(use) }), LayoutParams(-1, -2))
     }
 
     /** First with what the list knows. */

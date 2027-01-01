@@ -25,6 +25,7 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.camera.core.CameraSelector
@@ -130,9 +131,9 @@ class MainActivity : ComponentActivity() {
             addView(version, LinearLayout.LayoutParams(-1, -2))
         }
         list = BatteriesPage(this, link.batteries, link::list, { one.open(it); opened(); showCharger() }, { sets.open(); opened() }, { scan(true, true) }, ::goBack)
-        sets = SetPage(this, link.batteries, { one.open(it); opened(); showCharger() }, ::goBack)
+        sets = SetPage(this, link.batteries, { one.open(it); opened(); showCharger() }, ::use, ::goBack)
         fleet = FleetPage(this, link.batteries, link::list, { list.shown }, { list.open(it); fleet.run(false); opened() }, { one.open(it); opened(); showCharger() }, ::goBack)
-        one = BatteryPage(this, link::battery, { d, c -> curves.open(d, c); opened() }, { curves.open(it); opened() }, ::goBack)
+        one = BatteryPage(this, link::battery, { d, c -> curves.open(d, c); opened() }, { curves.open(it); opened() }, ::use, ::goBack)
         curves = CurvePage(this, link::curve, ::about, ::goBack)
         settings = SettingsPage(this, link, { if (it) allowNotices(); Listener.follow(this) }, ::remove, { scan(false) }, ::goBack)
         setContentView(FrameLayout(this).apply {
@@ -209,10 +210,45 @@ class MainActivity : ComponentActivity() {
         opened()
     }
 
+    private fun tell(text: String) = Toast.makeText(this, text, Toast.LENGTH_LONG).show()
+    private val unanswered = Runnable { tell("${Page.SILENT} Look there whether it was saved.") }
+
+    /** Waits for the list: somebody came from the charger and has never opened it. */
+    private var wanted: String? = null
+
+    private fun use(id: String) {
+        val b = link.batteries.all.find { it.id == id }
+        if (b != null) return use(listOf(b))
+        val problem = link.list()
+        if (problem != null) tell(problem) else wanted = id
+    }
+
+    /** What these batteries are used in. */
+    private fun use(some: List<Battery>) = UsedIn.ask(this, some, link.batteries.all) { place ->
+        val problem = link.place(some, place)
+        if (problem != null) tell("Not saved. $problem") else { inside.removeCallbacks(unanswered); inside.postDelayed(unanswered, Page.PATIENCE) }
+    }
+
+    private fun listed() {
+        list.show(); fleet.show(); sets.show()
+        val id = wanted
+        wanted = null
+        // only if the page is still open
+        if (id != null && id == one.id) link.batteries.all.find { it.id == id }?.let { use(listOf(it)) }
+    }
+
+    private fun placed(text: String) {
+        inside.removeCallbacks(unanswered)
+        tell(if (text == "ok") "Saved on the computer" else text)
+        // what is shown comes from the computer, also now
+        link.list(); one.run(true)
+    }
+
     private fun answer(word: String, text: String) = when (word) {
+        "placed" -> placed(text)
         "curve" -> curves.got(text)
         "battery" -> one.got(text)
-        else -> { list.show(); fleet.show(); sets.show() }
+        else -> listed()
     }
 
     override fun onStart() {
@@ -229,7 +265,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onStop() {
-        inside.removeCallbacks(clock)
+        inside.removeCallbacks(clock); inside.removeCallbacks(unanswered)
         link.viewer = null
         link.reader = null
         curves.run(false); one.run(false); list.run(false); fleet.run(false)
