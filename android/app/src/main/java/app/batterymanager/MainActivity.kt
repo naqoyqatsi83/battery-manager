@@ -319,8 +319,8 @@ class MainActivity : ComponentActivity() {
                     }
                     scan.add(found, SystemClock.elapsedRealtime())
                     val live = scan.live; val best = scan.best; val unsure = scan.unsure
-                    val other = if (live.isEmpty()) codes.firstNotNullOfOrNull { it.text?.let(Scan::other) } else null
-                    runOnUiThread { seen(live, best, unsure, other) }
+                    val strange = if (live.isEmpty()) codes.firstNotNullOfOrNull { it.text?.let(Scan::other) } else null
+                    runOnUiThread { seen(live, best, unsure, strange) }
                     return@setImageAnalysisAnalyzer
                 }
                 val codes = image.use { runCatching { reader.read(it) }.getOrDefault(emptyList()) }.mapNotNull { it.text }
@@ -349,12 +349,12 @@ class MainActivity : ComponentActivity() {
         if (link.background) { allowNotices(); Listener.follow(this) }
     }
 
-    private fun seen(live: List<Sticker>, best: List<Int>, unsure: Boolean, other: String? = null) {
+    private fun seen(live: List<Sticker>, best: List<Int>, unsure: Boolean, strange: String? = null) {
         if (scanner.visibility != View.VISIBLE) return
         marks.show(live)
         if (finding) {
             if (live.size == 1 && live[0].number in best) found(live[0].number)
-            else hint.text = if (live.size > 1) "More than one battery. Go closer to the one you want." else other ?: CLOSE
+            else hint.text = if (live.size > 1) "More than one battery. Go closer to the one you want." else strange ?: CLOSE
             return
         }
         if (best.size > row.size) preview.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
@@ -366,7 +366,7 @@ class MainActivity : ComponentActivity() {
             row.size > 1 && unsure -> "Slot 1 first: ${row.joinToString()}\nThe stickers point in different directions. Is this order right?"
             row.isNotEmpty() -> "Slot 1 first: ${row.joinToString()}\nNot saved yet"
             live.isNotEmpty() -> "Hold still ..."
-            else -> other ?: OVER
+            else -> strange ?: OVER
         }
     }
 
