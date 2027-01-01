@@ -35,7 +35,7 @@ What is new for the people who use it. The files are on the
   What was chosen before stays. "Last connected" is now the end of the connection, not its beginning (#57)
 - **Phone, buttons:** the same style everywhere, with gaps between them. The most important one of a page is blue
 - **Batteries and History:** only the list scrolls. The search, the filters and the titles of the columns stay where they are
-- **Linux, updates:** an update closes the window and starts the recorder again, like on Windows. Before, the old program ran on
+- **Linux, updates:** an update starts the recorder again, and the window, too, if it was open. Before, the old program ran on
   until the next login or until the window was closed. A form that is only half filled in is lost, so save it before (#49)
 - **Phone, battery:** the screen stays on only while the camera scans. Before, it never went off while the app was open. The
   phone also sleeps again right after a message, and a computer that can't connect tries less and less often
