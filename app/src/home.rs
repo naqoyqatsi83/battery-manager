@@ -137,17 +137,16 @@ fn values(id: &str, ago: Option<f64>, state: Option<&State>, open: &BTreeMap<Str
         (_, false, true) => "not heard",
     };
     let ready = if unsure { None } else { times.iter().copied().reduce(f64::max) };
-    all.insert(
-        format!("{NAME}/{id}/charger"),
-        json!({ "state": word, "ready": ready.map_or(Value::Null, time), "problem": (!problems.is_empty()).then(|| problems.join("\n")) }),
-    );
     let here: Vec<_> = known.batteries.values().filter(|b| !b.retired).collect();
     let count = |h: Health| here.iter().filter(|b| Health::of(b, &known.capacities) == Some(h)).count();
     let due = here.iter().filter(|b| known.due.now(b, now)).count();
+    let fleet = json!({ "batteries": here.len(), "weak": count(Health::Weak), "worn": count(Health::Worn), "measure": count(Health::Unknown) + due });
+    // also here: a card finds everything about the charger in one place
     all.insert(
-        format!("{NAME}/{id}/fleet"),
-        json!({ "batteries": here.len(), "weak": count(Health::Weak), "worn": count(Health::Worn), "measure": count(Health::Unknown) + due }),
+        format!("{NAME}/{id}/charger"),
+        json!({ "state": word, "ready": ready.map_or(Value::Null, time), "problem": (!problems.is_empty()).then(|| problems.join("\n")), "fleet": fleet }),
     );
+    all.insert(format!("{NAME}/{id}/fleet"), fleet);
     all
 }
 
@@ -306,6 +305,7 @@ mod tests {
         assert_eq!((&all["state"], &all["problem"]), (&json!("working"), &Value::Null));
         assert_eq!(v["battery-manager/c/slot/2"]["word"], json!("empty"));
         assert_eq!(v["battery-manager/c/fleet"], json!({"batteries": 3, "weak": 1, "worn": 0, "measure": 2}));
+        assert_eq!(all["fleet"], v["battery-manager/c/fleet"]);
         // far too much went in
         let state = at(&mut s, "Charging", 2500.0);
         let v = values("c", Some(1.0), Some(&state), s.open_sessions(), &known(&s, 1400.0), t);
