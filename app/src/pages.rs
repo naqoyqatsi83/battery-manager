@@ -466,13 +466,13 @@ impl App {
                     ui.spacing_mut().item_spacing = vec2(10.0, 3.0);
                     let block = name >= "A";
                     let size = b.as_ref().map_or(if block { "9V" } else { "AA" }, |b| &b.model.size);
-                    // their real proportions, more or less
+                    // a D is clearly the largest, the others are about as high as each other. The thin ones are wider than in real life
                     let size = match size {
-                        "AAA" => vec2(34.0, 124.0),
-                        "C" => vec2(68.0, 138.0),
+                        "AAA" => vec2(34.0, 116.0),
+                        "C" => vec2(67.0, 128.0),
                         "D" => vec2(82.0, 150.0),
                         "9V" => vec2(66.0, 122.0),
-                        _ => vec2(46.0, 140.0),
+                        _ => vec2(44.0, 129.0),
                     };
                     let (area, _) = ui.allocate_exact_size(vec2(size.x.max(52.0), CARD), Sense::hover());
                     let area = egui::Rect::from_center_size(area.center(), size);
@@ -1521,8 +1521,10 @@ pub fn count(b: &Battery, n: usize) -> String {
 
 fn tick(ui: &Ui, area: egui::Rect) {
     let c = area.center() + vec2(0.0, area.height() * 0.03);
-    let line = [c + vec2(-13.0, 1.0), c + vec2(-4.0, 10.0), c + vec2(14.0, -10.0)];
-    ui.painter().add(egui::Shape::line(line.to_vec(), egui::Stroke::new(4.0, Color32::WHITE)));
+    // smaller in a thin battery, so that it stays inside
+    let k = ((area.width() - 14.0) / 31.0).min(1.0);
+    let line = [vec2(-13.0, 1.0), vec2(-4.0, 10.0), vec2(14.0, -10.0)].map(|p| c + p * k);
+    ui.painter().add(egui::Shape::line(line.to_vec(), egui::Stroke::new((4.0 * k).max(2.0), Color32::WHITE)));
 }
 
 fn note(ui: &mut Ui, color: Color32, text: &str, buttons: impl FnOnce(&mut Ui)) {
