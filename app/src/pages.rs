@@ -1,4 +1,5 @@
 //! What is on the pages.
+use crate::broker::{Broker, Config, Problem};
 use crate::draw::{self, BLUE, GREEN, ORANGE, RED, bar, card, dim, duration, health, strong_button};
 use crate::forms::Form;
 use crate::outlook::{before, hint, hurried, look, outlook};
@@ -11,7 +12,7 @@ use eframe::egui::{self, Align, Color32, Layout, RichText, Sense, Ui, pos2, vec2
 use egui_extras::{Column, TableBuilder};
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::sync::mpsc::TryRecvError;
+use std::sync::mpsc::{Receiver, TryRecvError};
 
 /// Height of a slot's card, inside.
 const CARD: f32 = 192.0;
@@ -40,6 +41,116 @@ pub fn end(s: &Session) -> (&'static str, Option<Color32>) {
 }
 
 impl App {
+    fn home_assistant(&mut self, ui: &mut Ui) {
+        ui.label(
+            RichText::new(
+                "Shows there what is in the charger and how good the batteries are, by an MQTT broker. The program doesn't need it, and without it nothing is missing here.",
+            )
+            .color(dim(ui)),
+        );
+        let file = self.shared.broker_file();
+        let Some(mut f) = self.broker.take() else {
+            let set = file.as_deref().and_then(Config::load);
+            if let Some(c) = &set {
+                let (text, color) = match self.shared.live().broker.clone() {
+                    Some(Ok(_)) => (format!("connected with {}", c.host), GREEN),
+                    Some(Err(e)) => (format!("{}: {e}", c.host), ORANGE),
+                    None => (format!("connecting with {} ...", c.host), dim(ui)),
+                };
+                ui.label(RichText::new(text).color(color));
+            }
+            ui.horizontal(|ui| {
+                if ui.button(if set.is_some() { "Change" } else { "Set up" }).clicked() {
+                    self.broker = Some(BrokerForm::new(set.clone()));
+                }
+                if set.is_some()
+                    && ui.button("Switch off").on_hover_text("The entities go away there, too").clicked()
+                    && let Some(Err(e)) = file.as_deref().map(std::fs::remove_file)
+                {
+                    self.problem = Some(format!("It can't be switched off: {e}"));
+                }
+            });
+            return;
+        };
+        let (mut done, mut again) = (false, false);
+        match f.trying.as_ref().map(Receiver::try_recv) {
+            Some(Ok(r)) => {
+                f.trying = None;
+                match r {
+                    Ok(()) => match file.as_deref().map(|p| f.to.save(p)) {
+                        Some(Ok(())) => done = true,
+                        Some(Err(e)) => f.wrong = Some(format!("it can't be kept: {e}")),
+                        None => f.wrong = Some("it works, but nothing is kept in the demo".into()),
+                    },
+                    Err(Problem::Unknown(print)) => f.unknown = Some(print),
+                    Err(e) => f.wrong = Some(e.to_string()),
+                }
+            }
+            Some(Err(TryRecvError::Disconnected)) => f.trying = None,
+            _ => {}
+        }
+        egui::Grid::new("broker").num_columns(2).spacing(vec2(18.0, 8.0)).show(ui, |ui| {
+            let field = |text: &mut String, width: f32, hidden: bool, ui: &mut Ui| {
+                ui.add(egui::TextEdit::singleline(text).desired_width(width).margin(vec2(10.0, 6.0)).password(hidden).char_limit(200));
+            };
+            ui.label("Address");
+            field(&mut f.to.host, 260.0, false, ui);
+            ui.end_row();
+            ui.label("Port");
+            ui.horizontal(|ui| {
+                field(&mut f.port, 70.0, false, ui);
+                if ui.checkbox(&mut f.to.tls, "encrypted").changed() {
+                    // the usual ones, if it was the other usual one
+                    f.port = match (f.to.tls, f.port.trim()) {
+                        (true, "1883") => "8883".into(),
+                        (false, "8883") => "1883".into(),
+                        (_, p) => p.into(),
+                    };
+                }
+            });
+            ui.end_row();
+            ui.label("User");
+            field(&mut f.to.user, 260.0, false, ui);
+            ui.end_row();
+            ui.label("Password");
+            field(&mut f.to.password, 260.0, true, ui);
+            ui.end_row();
+        });
+        if !f.to.tls {
+            ui.label(RichText::new("Without encryption everybody in the network can read the password.").color(ORANGE));
+        }
+        if let Some(print) = &f.unknown {
+            let text = if f.to.pin.is_empty() {
+                "Nobody vouches for the broker's certificate. That is normal for one that was made at home. Is this its SHA-256 fingerprint?"
+            } else {
+                "The broker has ANOTHER certificate than the one you trusted. Only go on if you know why. Its SHA-256 fingerprint now:"
+            };
+            ui.label(RichText::new(text).color(ORANGE));
+            ui.label(RichText::new(print).monospace().small());
+            if ui.button("Yes, trust it").clicked() {
+                f.to.pin = print.clone();
+                again = true;
+            }
+        }
+        if let Some(why) = &f.wrong {
+            ui.label(RichText::new(format!("It doesn't work: {why}.")).color(RED));
+        }
+        ui.horizontal(|ui| {
+            if f.trying.is_some() {
+                ui.spinner();
+            } else if f.unknown.is_none() && ui.add(strong_button("Connect")).clicked() {
+                again = true;
+            }
+            done |= ui.button("Cancel").clicked();
+        });
+        if again {
+            f.connect(ui.ctx());
+        }
+        if !done {
+            self.broker = Some(f);
+        }
+    }
+
     pub fn top(&mut self, ui: &mut Ui) {
         ui.horizontal(|ui| {
             for (page, name) in [
@@ -1361,6 +1472,11 @@ impl App {
         });
         card(ui).show(ui, |ui| {
             ui.set_width(ui.available_width());
+            ui.label(RichText::new("Home Assistant").size(18.0).strong());
+            self.home_assistant(ui);
+        });
+        card(ui).show(ui, |ui| {
+            ui.set_width(ui.available_width());
             ui.label(RichText::new("Newer versions").size(18.0).strong());
             ui.label(
                 RichText::new(
@@ -1417,6 +1533,55 @@ fn note(ui: &mut Ui, color: Color32, text: &str, buttons: impl FnOnce(&mut Ui)) 
             buttons(ui);
         });
     });
+}
+
+/// The broker while it is entered.
+pub struct BrokerForm {
+    to: Config,
+    port: String,
+    /// The address the pin belongs to.
+    before: String,
+    trying: Option<Receiver<Result<(), Problem>>>,
+    /// The fingerprint of a certificate that nobody vouches for.
+    unknown: Option<String>,
+    wrong: Option<String>,
+}
+
+impl BrokerForm {
+    fn new(old: Option<Config>) -> BrokerForm {
+        let to = old.unwrap_or(Config { port: 8883, tls: true, ..Config::default() });
+        BrokerForm { port: to.port.to_string(), before: to.host.clone(), to, trying: None, unknown: None, wrong: None }
+    }
+
+    #[cfg(test)]
+    pub fn enter(&mut self, host: &str, port: u16) {
+        (self.to.host, self.port) = (host.into(), port.to_string());
+    }
+
+    /// In the background: it can take a while until nobody answers.
+    fn connect(&mut self, ctx: &egui::Context) {
+        (self.unknown, self.wrong) = (None, None);
+        let host = self.to.host.trim().to_string();
+        if host != self.before {
+            // what was trusted there says nothing about this one
+            self.to.pin.clear();
+        }
+        (self.to.host, self.before) = (host.clone(), host);
+        match self.port.trim().parse() {
+            Ok(p) if p > 0 && !self.to.host.is_empty() => self.to.port = p,
+            _ => {
+                self.wrong = Some("an address and a port are needed".into());
+                return;
+            }
+        }
+        let (tell, hear) = std::sync::mpsc::channel();
+        let (to, ctx) = (self.to.clone(), ctx.clone());
+        std::thread::spawn(move || {
+            let _ = tell.send(Broker::connect(&to, "battery-manager-try", ("battery-manager/try", "")).map(Broker::leave));
+            ctx.request_repaint();
+        });
+        self.trying = Some(hear);
+    }
 }
 
 /// Never measured, or due again.

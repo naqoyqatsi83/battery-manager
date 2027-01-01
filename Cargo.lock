@@ -243,8 +243,10 @@ dependencies = [
  "rfd",
  "rustls",
  "serde_json",
+ "sha2 0.10.9",
  "snow",
  "ureq",
+ "webpki-roots",
  "winit",
  "winresource",
 ]

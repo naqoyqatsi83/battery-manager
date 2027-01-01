@@ -897,6 +897,11 @@ impl Store {
         })
     }
 
+    /// Which charger that is: the same on every computer. None: no one was connected yet.
+    pub fn charger(&self) -> Option<&str> {
+        self.charger.as_deref()
+    }
+
     /// An empty charger leaves no session. Without a note nobody would know after a start that it was heard, and the
     /// batteries that another computer has seen in it before would still seem to be in.
     fn nothing_in(&mut self, t: f64, state: &State) -> Result<()> {

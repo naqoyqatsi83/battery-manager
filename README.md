@@ -93,6 +93,19 @@ cargo build --release -p battery-manager
 sh setup/linux/install.sh
 ```
 
+## Home Assistant
+
+Not needed for anything here, but it can show the charger, too: *Settings > Home Assistant* in the window takes an MQTT broker. It is
+off until then. Home Assistant finds the entities by itself (MQTT discovery), one device *Battery charger* with
+
+- a sensor for every slot, with the battery, what it does, mAh and when it is full or empty in the attributes
+- its state (empty, working, ready, not heard), when all are ready, and a problem, for example a battery that should be full
+- how many batteries there are, how many are weak or worn out, and how many should be measured
+
+The program only sends and never listens, and it only works while the computer with the charger is on. A broker's own certificate is
+trusted by its fingerprint, like with SSH. A user who may write `battery-manager/#` and `homeassistant/+/battery-manager/+/config` is
+enough. *Switch off* takes the entities away again.
+
 ## Good to know
 
 - The charger only talks. Programs and currents are chosen on the charger; nothing can be started or stopped from the computer.

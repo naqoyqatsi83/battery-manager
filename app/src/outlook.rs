@@ -97,10 +97,20 @@ pub fn too_much(state: &State, store: &Store, known: &Known) -> Vec<(String, Str
 /// What comes next for this battery, and about when. Its capacity is known at best from the last measurement, and how
 /// much was left in it is not known at all: a battery that was not empty is ready earlier.
 pub fn outlook(s: &Session, b: Option<&Battery>, known: Option<f64>, amps: f64, symbol: Option<f64>) -> (String, Color32) {
+    let (text, color, _) = forecast(s, b, known, amps, symbol);
+    (text, color)
+}
+
+/// The same, and the time that is in the words, if there is one: of the end of this charge or discharge.
+pub fn forecast(s: &Session, b: Option<&Battery>, known: Option<f64>, amps: f64, symbol: Option<f64>) -> (String, Color32, Option<f64>) {
+    let mut when = None;
     let capacity = s.capacity.or(known).or(b.map(|b| b.model.rated as f64));
     let measuring = matches!(s.program.as_deref(), Some("Cycle" | "Alive"));
-    let at = |mah: f64| (amps > 0.01).then(|| draw::clock(crate::work::now() + (mah / 1000.0 / amps).max(0.0) * 3600.0));
-    match &*s.mode {
+    let mut at = |mah: f64| {
+        when = (amps > 0.01).then(|| crate::work::now() + (mah / 1000.0 / amps).max(0.0) * 3600.0);
+        when.map(draw::clock)
+    };
+    let (text, color) = match &*s.mode {
         "Ready" => match s.capacity {
             Some(c) => match b.map(|b| b.model.rated) {
                 Some(r) => (format!("ready, holds {c:.0} of {r} mAh, {}", crate::pages::percent(c / r as f64)), GREEN),
@@ -119,7 +129,7 @@ pub fn outlook(s: &Session, b: Option<&Battery>, known: Option<f64>, amps: f64, 
             // not more than what is missing by the charger's estimate
             let missing = 1.0 - symbol.map_or(0.0, |x| (x - STEP / 2.0).max(0.0));
             let left = capacity.map(|c| (c * LOSS - s.charged).min(c * LOSS * missing));
-            match left.filter(|l| *l > 0.0).and_then(&at) {
+            match left.filter(|l| *l > 0.0).and_then(&mut at) {
                 // after a full discharge the start is known
                 Some(t) if s.capacity.is_some() => (format!("measured {:.0} mAh, full about {t}", s.capacity.unwrap_or_default()), BLUE),
                 Some(t) => (format!("full about {t}, or earlier"), BLUE),
@@ -131,7 +141,7 @@ pub fn outlook(s: &Session, b: Option<&Battery>, known: Option<f64>, amps: f64, 
             let then = if s.program.as_deref() == Some("Discharge") { "" } else { ", then it is charged" };
             let measured = s.capacity.or(known);
             let capacity = measured.or(b.map(|b| likely(b.model.rated as f64, s.discharged)));
-            match capacity.map(|c| c - s.discharged).filter(|l| *l > 0.0).and_then(&at) {
+            match capacity.map(|c| c - s.discharged).filter(|l| *l > 0.0).and_then(&mut at) {
                 Some(t) if measured.is_none() => (format!("maybe empty at {t}{}", then.replace("it is ", "")), ORANGE),
                 Some(t) => (format!("empty about {t}{then}"), ORANGE),
                 None if capacity.is_none() => (format!("discharging{then}"), ORANGE),
@@ -139,7 +149,8 @@ pub fn outlook(s: &Session, b: Option<&Battery>, known: Option<f64>, amps: f64, 
             }
         }
         _ => ("waiting".into(), Color32::GRAY),
-    }
+    };
+    (text, color, when)
 }
 
 /// A result of CYCLE or ALIVE.

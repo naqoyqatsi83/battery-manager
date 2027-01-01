@@ -7,6 +7,8 @@ What is new for the people who use it. The files are on the
 
 ### New
 
+- **Home Assistant:** shows there what is in the charger and how good the batteries are, by an MQTT broker. Off until a broker is
+  entered in the settings; the program and the app don't need it (#73)
 - **Newer versions:** the window and the app say when there is a newer release, with a button to its page. About once a day the
   program asks GitHub for its number. Nothing about you or your batteries is sent, and the settings can switch it off. Nothing is
   downloaded or installed by itself (#18)
