@@ -113,6 +113,8 @@ fn values(id: &str, ago: Option<f64>, state: Option<&State>, open: &BTreeMap<Str
                 }
             }
             v.insert("until".into(), at.filter(|_| working).map_or(Value::Null, time));
+            // for a curve: the flat part of a battery is only in the third digit
+            v.insert("voltage".into(), json!(live.map(|l| (l.volts * 1000.0).round() / 1000.0)));
             v.insert("rated".into(), json!(b.map(|b| b.model.rated)));
             v.insert("capacity".into(), json!(s.capacity.map(f64::round)));
             let who = b.map_or(format!("The battery in slot {name}"), |b| format!("Battery {}", b.no));
@@ -154,7 +156,7 @@ fn values(id: &str, ago: Option<f64>, state: Option<&State>, open: &BTreeMap<Str
 fn slow(v: &Value) -> Value {
     let mut v = v.clone();
     if let Some(o) = v.as_object_mut() {
-        for name in ["level", "mah", "time", "volts", "amps", "next", "until", "ready"] {
+        for name in ["level", "mah", "time", "volts", "voltage", "amps", "next", "until", "ready"] {
             o.remove(name);
         }
     }
@@ -299,6 +301,7 @@ mod tests {
             (&one["word"], &one["no"], &one["size"], &one["rated"], &one["live"]),
             (&json!("charging"), &json!(1), &json!("AA"), &json!(2000), &json!(true))
         );
+        assert_eq!((&one["volts"], &one["voltage"]), (&json!("1.40"), &json!(1.4)));
         // alone in the charger: it is ready when this one is
         let all = &v["battery-manager/c/charger"];
         assert!(all["ready"].as_str().unwrap().ends_with("+00:00") && all["ready"] == one["until"], "{all}");
