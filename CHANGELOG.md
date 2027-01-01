@@ -3,6 +3,14 @@
 What is new for the people who use it. The files are on the
 [releases page](https://github.com/naqoyqatsi83/battery-manager/releases).
 
+## Not released yet
+
+### New
+
+- **Newer versions:** the window and the app say when there is a newer release, with a button to its page. About once a day the
+  program asks GitHub for its number. Nothing about you or your batteries is sent, and the settings can switch it off. Nothing is
+  downloaded or installed by itself (#18)
+
 ## 0.8.0 - 2027-01-01
 
 Install it on the computer and on the phone: some of the new things need both. Computers that share a history should all get it.

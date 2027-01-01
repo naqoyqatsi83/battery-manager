@@ -307,7 +307,7 @@ impl Store {
             [],
             |r| r.get(0),
         )?;
-        Ok(format!("{open:?} {rest} {:?}", self.setting("folder")?))
+        Ok(format!("{open:?} {rest} {:?} {:?}", self.setting("folder")?, self.setting("newest")?))
     }
 
     /// This computer's id. Random, says nothing about it.

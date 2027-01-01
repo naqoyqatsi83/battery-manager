@@ -89,4 +89,10 @@ class WaitingTest {
         val w = Waiting("Pretend phone", { c.all() }, object : Waiting.Events {}, InetAddress.getByName(at))
         w.start(); Thread.sleep(25_000); w.stop()
     }
+
+    @Test fun aNewerRelease() {
+        assertEquals("0.10.0" to "https://github.com/naqoyqatsi83/battery-manager/releases/tag/v0.10.0", Version.newer("0.10.0", "0.9.0-test.12"))
+        // the same, older, a test build, nothing, and what must never become an address
+        listOf("0.9.0", "0.8.5", "0.10.0-test.3", "", "0.10.0/../x", "1.2", "x").forEach { assertNull(it, Version.newer(it, "0.9.0")) }
+    }
 }

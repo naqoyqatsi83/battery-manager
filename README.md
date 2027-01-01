@@ -34,7 +34,8 @@ good.
 - **Several computers, one history**, through any common folder: a NAS, Nextcloud, Syncthing, Dropbox, OneDrive
 - **Two systems on one computer:** with a common folder, a charge goes on as one when the computer is started with the other
   system in the middle of it
-- **Everything stays at home:** no account, no cloud, no server
+- **Everything stays at home:** no account, no cloud, no server. The only thing it asks the internet for, about once a day, is the
+  number of the newest release on GitHub; *Settings > Newer versions* switches that off. The app never asks anything
 
 ![All batteries](docs/batteries.png)
 
@@ -77,8 +78,8 @@ open *Battery manager* from the menu.
 
 A small recorder runs in the background from then on, also while the window is closed. *Settings > Recording* shows it.
 
-**Updates:** install the new version over the old one. It starts the recorder again. On Windows open the window again after that; on
-Linux it comes back by itself if it was open.
+**Updates:** the window and the app say when there is a newer version. Install it over the old one; the recorder starts again by
+itself. On Windows open the window again after that; on Linux it comes back if it was open.
 
 **Phone:** open the `.apk` on the phone. Android asks whether the browser may install apps; allow it for this
 once. Then choose *Settings > Pair a phone* in the window on the computer and scan the code with the app. The computer connects to
