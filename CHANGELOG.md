@@ -13,6 +13,10 @@ What is new for the people who use it. The files are on the
   program asks GitHub for its number. Nothing about you or your batteries is sent, and the settings can switch it off. Nothing is
   downloaded or installed by itself (#18)
 
+### Fixed
+
+- **Copy and paste:** nothing could be pasted into the fields of the window, and what was copied there stayed in it
+
 ## 0.8.0 - 2027-01-01
 
 Install it on the computer and on the phone: some of the new things need both. Computers that share a history should all get it.
