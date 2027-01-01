@@ -15,7 +15,7 @@ import kotlin.math.roundToInt
 
 /** For a device that needs several batteries: some that fit together. The list behind this page asks for news. `choose`: one battery. */
 @SuppressLint("SetTextI18n", "ViewConstructor")
-class SetPage(context: Context, private val batteries: Batteries, private val choose: (Battery) -> Unit, leave: () -> Unit) : Page(context) {
+class SetPage(context: Context, private val batteries: Batteries, private val choose: (Battery) -> Unit, private val take: (List<Battery>) -> Unit, leave: () -> Unit) : Page(context) {
     private val plain = text(14f).currentTextColor
     private val sizes = LinearLayout(context)
     private val counts = LinearLayout(context)
@@ -100,7 +100,7 @@ class SetPage(context: Context, private val batteries: Batteries, private val ch
             if (left.used > 0 && !used.isChecked) "${left.used} used in something" else null,
         )
         if (out.isNotEmpty()) tell("Left out: ${out.joinToString()}.", "")
-        if (fits.isNotEmpty()) tell("When they are in the device, say so in the window on the computer. Then they aren't suggested again.", "")
+        if (fits.isNotEmpty()) tell("\"Take them\" says what they are used in. Then they aren't suggested again.", "")
         val t = batteries.time
         if (!connected && t > 0) {
             val at = DateUtils.formatDateTime(context, t, DateUtils.FORMAT_SHOW_TIME or if (DateUtils.isToday(t)) 0 else DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_ABBREV_MONTH)
@@ -133,6 +133,7 @@ class SetPage(context: Context, private val batteries: Batteries, private val ch
         card.addView(write("${f.low.roundToInt()} to ${f.high.roundToInt()} mAh, ${f.all.map { it.name }.distinct().joinToString(" and ")}", 14f).apply { alpha = .8f })
         val places = f.all.map { it.place }.filter { it.isNotEmpty() }.distinct()
         if (places.isNotEmpty()) card.addView(write("now in: ${places.joinToString()}", 14f).apply { context.ink("blue")?.let(::setTextColor) })
+        if (connected) card.addView(button("Take them") { take(f.all) }, LayoutParams(-2, -2).apply { topMargin = px(10) })
         return card
     }
 

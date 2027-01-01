@@ -1,5 +1,6 @@
 package app.batterymanager
 
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -215,5 +216,14 @@ class BatteriesTest {
         assertEquals("", Details.read("""{"id":"b1","no":1,"name":"Acme","word":null,"facts":[],"charges":[]}""")!!.result)
         for (wrong in listOf("", "{}", """{"id":"b1","no":1}""")) assertNull(wrong, Details.read(wrong))
         assertNotNull(Version.of("3 0.6.1"))
+    }
+
+    @Test fun usedIn() {
+        fun b(no: Int, place: String) = Battery(JSONObject("""{"id":"id$no","no":$no,"name":"Acme","size":"C","tech":"NiMH","rated":3000}""").put("place", place))
+        val all = listOf(b(3, "torch"), b(1, ""), b(2, "radio"), b(4, "torch"))
+        assertEquals("place id3,id1 Christmas lights", UsedIn.message(all.take(2), "  Christmas \n lights "))
+        assertEquals("place id1", UsedIn.message(listOf(all[1]), " "))
+        assertEquals(listOf("torch", "radio"), UsedIn.known(all))
+        assertEquals(listOf("Battery 2 is used in", "1, 3 are used in"), listOf(all.subList(2, 3), all.take(2)).map(UsedIn::title))
     }
 }

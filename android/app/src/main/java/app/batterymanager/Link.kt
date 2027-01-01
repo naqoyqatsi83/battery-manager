@@ -187,6 +187,8 @@ class Link private constructor(private val app: Context) : Waiting.Events {
         ask("curve $what" + (view?.let { " ${it.from} ${it.to}" } ?: ""), if (live) 2 else 3, if (live) charger()?.takeIf { it.connected }?.id else anybody())
     fun list() = ask("list 0", 3, anybody())
     fun battery(id: String) = ask("battery $id", 3, anybody())
+    /** The answer is "placed ok", or what is wrong. */
+    fun place(all: List<Battery>, place: String) = ask(UsedIn.message(all, place), 5, anybody())
 
     /** Main thread only. */
     fun charger() = chargers.best(here.keys, System.currentTimeMillis())
@@ -227,7 +229,7 @@ class Link private constructor(private val app: Context) : Waiting.Events {
             }
             "ping" -> { remind(id); return "pong" }
             "charger" -> { chargers.got(id, rest, System.currentTimeMillis()); main.post { viewer?.invoke() } }
-            "curve", "battery" -> main.post { reader?.invoke(word, rest) }
+            "curve", "battery", "placed" -> main.post { reader?.invoke(word, rest) }
             "list" -> {
                 // the next part, until it is complete
                 batteries.got(id, rest, System.currentTimeMillis())?.let { return "list $it" }
