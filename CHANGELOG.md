@@ -17,7 +17,8 @@ Install it on the computer and on the phone: some of the new things need both. C
   hold about the same, in mAh and not in percent of the label, the same type first. "Take them" says at once what they are used
   in. The app has it, too, but there it only suggests them (#52)
 - **Phone, from one page to the next:** the curves of a battery in the charger have "All about it", like in the window. The page of
-  a battery says when it is in the charger, and a tap shows the live curves. A message about one battery opens that battery
+  a battery says when it is in the charger, and a tap shows the live curves. A message about one battery opens that battery.
+  One that was never measured says how to do it: start CYCLE
 - **Stickers from a label printer:** the app also reads QR and micro QR codes, if only the battery's number is in them. It says what
   it sees when a code has something else
 - **Phone, charger:** says why charging is too fast, and which current is gentler. The batteries have their real shapes, like in
@@ -29,6 +30,7 @@ Install it on the computer and on the phone: some of the new things need both. C
 
 - **9 V batteries:** current and capacity were shown 10 times too high. What was recorded before gets corrected by itself, also
   when it comes from another computer. Update all computers that share a history (#35)
+- **Phone, one battery:** its page stayed empty when it was opened before the computer was connected. Now it asks again
 
 ### Changed
 
