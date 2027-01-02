@@ -522,6 +522,68 @@ fn what_is_in_the_charger_of_another_computer() {
     assert_eq!(there(&t, 1, 0.0), 0);
 }
 
+/// What the first computer learns from the second one: when, and "slot battery" for each slot that isn't empty.
+fn later(s: &Store) -> Option<(f64, Vec<String>)> {
+    let (t, slots) = s.later().unwrap()?;
+    Some((t, slots.values().map(|s| format!("{} {}", s.slot, s.battery.as_deref().unwrap_or("?"))).collect()))
+}
+
+#[test]
+fn the_other_system_has_heard_the_charger_later() {
+    let mut t = Two::new("later");
+    t.hear(0, 0, 50, cycle);
+    let first = t.battery(0, 7);
+    t.exchange();
+    assert_eq!((later(&t.all[0]), later(&t.all[1])), (None, None), "the second one never had a charger");
+    // another battery in another slot: the first one is out, although this computer never saw it go
+    let other = |m: u16| ("3", true, "Charge", "Charging", m - 60, 1.4, 0.5, f64::from(m), 0.0);
+    t.hear(1, 60, 70, other);
+    t.exchange();
+    let (at, inside) = later(&t.all[0]).unwrap();
+    assert!(at > 100_000.0 + 60.0 * 60.0 && inside == ["3 ?"], "{at} {inside:?}");
+    assert_eq!(t.all[0].open_sessions()["1"].battery.as_ref(), Some(&first), "only what is shown changes");
+    assert_eq!(later(&t.all[1]), None);
+    // taken out there
+    say(&mut t.all[1], 106_000.0, &[]);
+    t.exchange();
+    assert_eq!(later(&t.all[0]).unwrap().1, [""; 0]);
+    // heard here again: this computer knows best
+    t.hear(0, 120, 121, |m| cycle(m - 120));
+    assert_eq!(later(&t.all[0]), None);
+    // and an empty charger counts as heard, too
+    let mut t = Two::new("later-empty");
+    t.hear(0, 0, 50, cycle);
+    t.exchange();
+    t.hear(1, 60, 70, other);
+    t.exchange();
+    say(&mut t.all[0], 106_000.0, &[]);
+    assert_eq!(later(&t.all[0]), None);
+}
+
+#[test]
+fn a_charge_that_went_on_there_is_still_the_same() {
+    let mut t = Two::new("later-on");
+    t.hear(0, 0, 50, cycle);
+    let b = t.battery(0, 7);
+    t.exchange();
+    t.hear(1, 53, 200, cycle);
+    t.exchange();
+    let (_, slots) = t.all[0].later().unwrap().unwrap();
+    let (here, there) = (&t.all[0].open_sessions()["1"], &slots["1"]);
+    assert_eq!((slots.len(), there.battery.as_ref(), there.started), (1, Some(&b), here.started));
+    assert!(there.minutes > here.minutes);
+}
+
+#[test]
+fn another_charger_says_nothing_about_this_one() {
+    let mut t = Two::new("later-two");
+    t.all[1].set_charger(Some("0002"));
+    t.hear(0, 0, 50, cycle);
+    t.hear(1, 60, 70, cycle);
+    t.exchange();
+    assert_eq!((later(&t.all[0]), later(&t.all[1])), (None, None));
+}
+
 #[test]
 fn an_empty_charger_is_not_forgotten() {
     let mut t = Two::new("empty");

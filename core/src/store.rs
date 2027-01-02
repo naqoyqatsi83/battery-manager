@@ -55,6 +55,9 @@ CREATE TABLE IF NOT EXISTS own_file(n INTEGER PRIMARY KEY, size INTEGER NOT NULL
 CREATE TABLE IF NOT EXISTS other_file(name TEXT PRIMARY KEY, until INTEGER NOT NULL);
 ";
 
+/// When another computer has heard this charger, and what is in its slots since.
+pub type Later = (f64, BTreeMap<String, Session>);
+
 /// A type of battery. Described once, shared by all batteries of it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Model {
@@ -864,6 +867,30 @@ impl Store {
             return Ok(Vec::new());
         }
         Ok(self.sessions(None)?.into_iter().filter(|s| s.ended.is_none() && ids.contains(&s.id)).collect())
+    }
+
+    /// What another computer, or the other system of this one, has heard from this charger after this computer did: when that
+    /// was, and what is in the slots since. None: nobody knows better than this computer.
+    pub fn later(&self) -> Result<Option<Later>> {
+        let here = "SELECT charger, max(t) FROM (
+             SELECT trim(c.value, '\"') AS charger, s.seen AS t FROM session s
+             JOIN fact c ON c.kind='session' AND c.id=s.id AND c.field='charger' WHERE s.device=?1
+             UNION ALL SELECT substr(name, 7), CAST(value AS REAL) FROM setting WHERE name LIKE 'empty %')";
+        let (charger, mine): (Option<String>, Option<f64>) = self.db.query_row(here, [&self.device], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        let (Some(charger), Some(mine)) = (charger.map(|c| json!(c).to_string()), mine) else { return Ok(None) };
+        let of = "FROM session s JOIN fact c ON c.kind='session' AND c.id=s.id AND c.field='charger' AND c.value=?1";
+        let newest = format!("SELECT s.device, s.seen {of} WHERE s.device<>?2 AND s.seen>?3 ORDER BY s.seen DESC LIMIT 1");
+        let newest = self.db.query_row(&newest, params![charger, self.device, mine], |r| Ok((r.get(0)?, r.get(1)?))).optional()?;
+        let Some((device, t)): Option<(String, f64)> = newest else { return Ok(None) };
+        let inside = self.query(&format!("SELECT s.id {of} WHERE s.device=?2 AND s.ended IS NULL"), [&charger, &device], |r| r.get(0))?;
+        let inside: HashSet<String> = inside.into_iter().collect();
+        let mut slots: BTreeMap<String, Session> = BTreeMap::new();
+        for s in self.sessions(None)?.into_iter().filter(|s| s.ended.is_none() && inside.contains(&s.id)) {
+            if slots.get(&s.slot).is_none_or(|x| x.seen < s.seen) {
+                slots.insert(s.slot.clone(), s);
+            }
+        }
+        Ok(Some((t, slots)))
     }
 
     /// "Is it still battery ...?"

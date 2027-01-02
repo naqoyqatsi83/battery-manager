@@ -9,11 +9,11 @@ use crate::outlook::{Known, for_phone, past, too_much};
 use crate::phone;
 use battery_core::charger::{SLOTS, State, parse};
 use battery_core::port::{Cable, Port};
-use battery_core::store::{Result, Store};
+use battery_core::store::{Later, Result, Session, Store};
 use battery_core::{diary, find, pair};
 use eframe::egui;
 use serde_json::{Value, json};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fs::File;
 use std::net::Ipv4Addr;
 use std::path::{Path, PathBuf};
@@ -515,7 +515,22 @@ fn in_charger(s: &Shared, known: &mut Known) -> String {
     let (ago, state) = heard_state(s);
     let store = s.store();
     refresh(s, &store, known);
-    format!("charger {}", for_phone(ago, state.as_ref(), store.open_sessions(), known))
+    let (ago, open) = inside(ago, &store, known.later.as_ref());
+    format!("charger {}", for_phone(ago, state.as_ref(), open, known))
+}
+
+/// What another computer knows about the charger, if it has heard it after this one did.
+pub fn newer(later: Option<&Later>, at: Option<f64>) -> Option<&Later> {
+    later.filter(|l| at.is_none_or(|at| l.0 > at))
+}
+
+/// What is in the charger, and how many seconds ago anybody heard it. `ago`: when this computer did.
+pub fn inside<'a>(ago: Option<f64>, store: &'a Store, later: Option<&'a Later>) -> (Option<f64>, &'a BTreeMap<String, Session>) {
+    let now = now();
+    match newer(later, ago.map(|a| now - a)) {
+        Some((t, slots)) => (Some(now - t), slots),
+        None => (ago, store.open_sessions()),
+    }
 }
 
 /// Seconds since the charger was heard, and what it said if that was just now.
@@ -529,8 +544,8 @@ pub fn refresh(s: &Shared, store: &Store, known: &mut Known) {
     // first the version: what changes while this reads is read again the next time
     let version = s.version();
     if known.version != version
-        && let (Ok(b), Ok(sessions), Ok(dates), Ok(again)) =
-            (store.batteries(), store.sessions(None), store.setting("dates"), store.setting("again"))
+        && let (Ok(b), Ok(sessions), Ok(dates), Ok(again), Ok(later)) =
+            (store.batteries(), store.sessions(None), store.setting("dates"), store.setting("again"), store.later())
     {
         let past = past(&sessions);
         *known = Known {
@@ -540,16 +555,18 @@ pub fn refresh(s: &Shared, store: &Store, known: &mut Known) {
             past,
             due: crate::due::Due::new(again.as_deref(), &sessions),
             dates: Dates::named(&dates.unwrap_or_default()),
+            later,
         };
     }
 }
 
 /// The phone asks for the list of batteries, from this place on.
 fn list(s: &Shared, from: &str, known: &mut Known) -> String {
-    let (_, state) = heard_state(s);
+    let (ago, state) = heard_state(s);
     let store = s.store();
     refresh(s, &store, known);
-    let places = phone::places(state.as_ref(), store.open_sessions(), &store.elsewhere(now() - 86400.0).unwrap_or_default(), known);
+    let (_, open) = inside(ago, &store, known.later.as_ref());
+    let places = phone::places(state.as_ref(), open, &store.elsewhere(now() - 86400.0).unwrap_or_default(), known);
     format!("list {}", phone::list(from.parse().unwrap_or(0), known, &places))
 }
 

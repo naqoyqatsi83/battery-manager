@@ -3,7 +3,7 @@
 use crate::broker::{Broker, Config, KEEP_ALIVE, Problem};
 use crate::outlook::{Known, for_phone, forecast, hint};
 use crate::pages::Health;
-use crate::work::{Shared, heard_state, now, refresh};
+use crate::work::{Shared, heard_state, inside, now, refresh};
 use battery_core::charger::{SLOTS, State};
 use battery_core::store::Session;
 use serde_json::{Value, json};
@@ -192,7 +192,8 @@ fn hold(s: &Shared, file: &Path, c: &Config, id: &str) -> Result<(), Problem> {
         let all = {
             let store = s.store();
             refresh(s, &store, &mut known);
-            values(id, ago, state.as_ref(), store.open_sessions(), &known, now())
+            let (ago, open) = inside(ago, &store, known.later.as_ref());
+            values(id, ago, state.as_ref(), open, &known, now())
         };
         for (topic, v) in all {
             let due = sent.get(&topic).is_none_or(|(old, t)| slow(old) != slow(&v) || (*old != v && t.elapsed() >= QUIET));
