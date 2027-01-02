@@ -19,6 +19,8 @@ What is new for the people who use it. The files are on the
 ### Fixed
 
 - **The tick on a full AAA** was wider than the battery
+- **Two systems or computers with one charger:** the window, the app and Home Assistant showed the batteries that this computer had
+  seen last, also when others were put in since. Now they show what was heard last, and the window says that it was another computer
 
 ## 0.9.0 - 2027-01-01
 

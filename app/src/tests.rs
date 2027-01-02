@@ -545,6 +545,30 @@ fn a_set_that_fits_together() {
 }
 
 #[test]
+fn another_computer_has_heard_the_charger_later() {
+    let mut w = Window::demo("later", [1100.0, 780.0], egui::Theme::Dark);
+    let mut one = w.app().shared.store().open_sessions()["1"].clone();
+    let there = w.app().data.batteries.iter().find(|b| b.no == 5).expect("in the demo").id.clone();
+    (one.slot, one.battery, one.mode) = ("3".into(), Some(there), "Ready".into());
+    let at = w.app().shared.live().at;
+    // again if a packet of the pretend charger comes just in between
+    let shown = (0..5).any(|_| {
+        w.app().shared.live().at = at.map(|t| t - 7200.0);
+        w.app().read();
+        w.app().data.later = Some((work::now() - 3600.0, [("3".to_string(), one.clone())].into()));
+        w.h.run_steps(1);
+        // only one slot is left, and nobody thinks that it is heard now
+        w.sees(" by another computer") && w.h.query_all_by_label("empty").count() == 5 && w.h.query_all_by_label("5").count() == 2
+    });
+    w.shot("charger");
+    assert!(shown);
+    // the charger speaks here: this computer knows best
+    w.app().shared.live().at = Some(work::now());
+    w.steps();
+    assert!(!w.sees(" by another computer") && w.h.query_all_by_label("empty").count() < 5);
+}
+
+#[test]
 fn filters_and_what_is_in_the_charger() {
     let mut w = Window::demo("filters", [1100.0, 780.0], egui::Theme::Dark);
     w.click("Batteries");

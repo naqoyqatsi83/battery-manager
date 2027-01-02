@@ -20,7 +20,7 @@ mod tests;
 mod work;
 
 use battery_core::driver;
-use battery_core::store::{Battery, Model, Session};
+use battery_core::store::{Battery, Later, Model, Session};
 use eframe::egui;
 use std::collections::{BTreeSet, HashMap};
 use std::path::PathBuf;
@@ -47,6 +47,8 @@ pub struct Data {
     due: due::Due,
     /// What was in the chargers of other computers in the last day.
     elsewhere: Vec<Session>,
+    /// What another computer knows better about this computer's charger.
+    later: Option<Later>,
     sessions: Vec<Session>,
     removed: Vec<Session>,
     conflicts: Vec<(Battery, Battery)>,
@@ -166,6 +168,7 @@ impl App {
                 past: outlook::past(&sessions),
                 due: due::Due::new(s.setting("again")?.as_deref(), &sessions),
                 elsewhere: s.elsewhere(work::now() - 86400.0)?,
+                later: s.later()?,
                 sessions,
                 removed: s.removed()?,
                 conflicts: s.conflicts()?,

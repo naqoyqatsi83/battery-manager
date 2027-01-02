@@ -2,7 +2,7 @@
 use crate::draw::{self, BLUE, Dates, GREEN, ORANGE, RED};
 use crate::due::Due;
 use battery_core::charger::{SLOTS, Slot, State, settings, too_fast};
-use battery_core::store::{Battery, Session, Store, Warning, name_in_slot, warning};
+use battery_core::store::{Battery, Later, Session, Store, Warning, name_in_slot, warning};
 use eframe::egui::Color32;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap};
@@ -224,6 +224,8 @@ pub struct Known {
     pub past: Past,
     pub due: Due,
     pub dates: Dates,
+    /// What another computer knows better about the charger.
+    pub later: Option<Later>,
 }
 
 /// The phone takes no messages longer than 8 KB, and has no room for long texts anyway.
@@ -446,6 +448,7 @@ mod tests {
             )]),
             due: Due::default(),
             dates: Dates::Iso,
+            later: None,
         };
         let v = for_phone(Some(1.2), Some(&now), s.open_sessions(), &known(&s));
         assert_eq!((&v["ago"], &v["fresh"], v["slots"].as_array().unwrap().len()), (&json!(1.0), &json!(true), 6));

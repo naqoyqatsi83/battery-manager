@@ -217,13 +217,15 @@ impl App {
         if let (Some(s), true) = (&l.state, quiet < 6.0) {
             return if s.hot { ("too hot, the charger is waiting".into(), RED) } else { (format!("recording, {}", s.chemistry), GREEN) };
         }
-        let busy = self.shared.store().open_sessions().values().any(|s| !matches!(&*s.mode, "Ready" | "Error"));
-        match (&l.cable, l.at) {
+        let busy = self.inside_since(l.at).values().any(|s| !matches!(&*s.mode, "Ready" | "Error"));
+        let later = crate::work::newer(self.data.later.as_ref(), l.at).map(|x| x.0);
+        let there = if later.is_some() { " by another computer" } else { "" };
+        match (&l.cable, later.or(l.at)) {
             (Some(Cable::Refused(why)), _) => (format!("no access to the charger: {why}"), RED),
             (Some(Cable::NoDriver), _) => ("Windows has no driver for the charger's USB cable".into(), RED),
             (Some(Cable::None) | None, _) => ("the charger's USB cable is not connected".into(), ORANGE),
-            (_, Some(t)) if busy => (format!("silent in the middle of its work, last heard {}", self.data.dates.when(t)), RED),
-            (_, Some(t)) => (format!("the charger sleeps, last heard {}", self.data.dates.when(t)), dim(ui)),
+            (_, Some(t)) if busy => (format!("silent in the middle of its work, last heard {}{there}", self.data.dates.when(t)), RED),
+            (_, Some(t)) => (format!("the charger sleeps, last heard {}{there}", self.data.dates.when(t)), dim(ui)),
             (_, None) => ("waiting for the charger".into(), dim(ui)),
         }
     }
@@ -315,7 +317,7 @@ impl App {
         if self.data.versions == both {
             return;
         }
-        let busy = self.shared.store().open_sessions().values().any(|s| !matches!(&*s.mode, "Ready" | "Error"));
+        let busy = self.inside().values().any(|s| !matches!(&*s.mode, "Ready" | "Error"));
         let text = match (app < own, busy) {
             (true, _) => {
                 "The app on the phone is older than this program. Install the app that belongs to it, or some things are missing there."
@@ -336,7 +338,7 @@ impl App {
     fn newer_note(&mut self, ui: &mut Ui) {
         let Some(r) = self.data.newer else { return };
         // an update takes some seconds of the recording, and there is one time when they count
-        let measuring = self.shared.store().open_sessions().values().any(|s| s.mode == "Discharging");
+        let measuring = self.inside().values().any(|s| s.mode == "Discharging");
         let wait = if measuring { " Better wait until nothing is discharging: then the capacity is measured." } else { "" };
         let text = format!("Version {} is out. You have {}.{wait}", newer::text(r), newer::text(Version::own().release));
         note(ui, BLUE, &text, |ui| {
@@ -410,11 +412,25 @@ impl App {
         (l.state.clone(), l.at.is_some_and(|t| crate::work::now() - t < 6.0))
     }
 
+    /// What is in the charger, as far as anybody knows: another computer may have heard it after this one did.
+    fn inside(&self) -> BTreeMap<String, Session> {
+        let at = self.shared.live().at;
+        self.inside_since(at)
+    }
+
+    /// For those who hold `live` already. `at`: when this computer has heard the charger.
+    fn inside_since(&self, at: Option<f64>) -> BTreeMap<String, Session> {
+        match crate::work::newer(self.data.later.as_ref(), at) {
+            Some((_, slots)) => slots.clone(),
+            None => self.shared.store().open_sessions().clone(),
+        }
+    }
+
     // ---- charger ----
 
     pub fn charger(&mut self, ui: &mut Ui) {
         let (state, fresh) = self.heard();
-        let open = self.shared.store().open_sessions().clone();
+        let open = self.inside();
         // as on the charger: 1 to 4 on top, A and B below, and its display between them
         let gap = 12.0;
         let unit = (ui.available_width() - 3.0 * gap) / 4.0;
@@ -963,9 +979,9 @@ impl App {
                 all.insert(b.clone(), Inside { text: was(s), color: None, order: 1e3 - s.seen / 1e9, session: None, why });
             }
         }
+        let inside = self.inside();
         for (i, name) in SLOTS.iter().enumerate() {
-            let store = self.shared.store();
-            let Some((s, id)) = store.open_sessions().get(*name).and_then(|s| Some((s, s.battery.as_ref()?))) else { continue };
+            let Some((s, id)) = inside.get(*name).and_then(|s| Some((s, s.battery.as_ref()?))) else { continue };
             let one = if fresh {
                 let symbol = state.as_ref().and_then(|x| x.slots.get(i)).and_then(|l| l.symbol);
                 let b = self.data.battery(Some(id));
